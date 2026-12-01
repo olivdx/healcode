@@ -23,6 +23,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from healcode.db.models import (
+    ACTIVE_JOB_STATES,
     ErrorEvent as ErrorEventRow,
     ErrorGroup,
     FixJob,
@@ -59,6 +60,7 @@ PR_LABELS = ["healcode:unverified"]
 UNVERIFIED_LINE = "⚠️ Chưa được kiểm chứng bằng cách chạy code"
 NO_FRAMES_REASON = "no in-app frames found in repository"
 CANCELLED_REASON = "cancelled or timed out"
+CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
 
 
@@ -235,12 +237,15 @@ class _JobRun:
         self,
         new: JobState,
         group_status: GroupStatus | None = None,
+        expected: frozenset[JobState] | None = None,
         **values: Any,
     ) -> None:
+        """Conditional state change. ``expected`` defaults to ``{self.state}``."""
+        allowed = expected if expected is not None else frozenset({self.state})
         async with self.deps.session_factory() as s:
             res = await s.execute(
                 update(FixJob)
-                .where(FixJob.id == self.job_id, FixJob.state == self.state)
+                .where(FixJob.id == self.job_id, FixJob.state.in_(allowed))
                 .values(state=new, **values)
                 .execution_options(synchronize_session=False)
             )
@@ -259,14 +264,22 @@ class _JobRun:
                     .execution_options(synchronize_session=False)
                 )
             await s.commit()
-        if new != self.state:
-            logger.info("job %s: %s -> %s", self.job_id, self.state.value, new.value)
-        self.state = new
+            # Update the in-memory state before any further await (session close),
+            # so a cancellation landing here sees the committed state.
+            old, self.state = self.state, new
+        if new != old:
+            logger.info("job %s: %s -> %s", self.job_id, old.value, new.value)
 
     async def _finish(
-        self, new: JobState, group_status: GroupStatus, **values: Any
+        self,
+        new: JobState,
+        group_status: GroupStatus,
+        expected: frozenset[JobState] | None = None,
+        **values: Any,
     ) -> JobState:
-        await self._transition(new, group_status, finished_at=_now(), **values)
+        await self._transition(
+            new, group_status, expected=expected, finished_at=_now(), **values
+        )
         return new
 
     async def _current_state(self) -> JobState:
@@ -353,13 +366,24 @@ class _JobRun:
             # arq job_timeout / shutdown: never leave the job active (it would block
             # the group via the one-active-job index). Best effort, then re-raise.
             logger.warning("job %s: cancelled or timed out", self.job_id)
-            await asyncio.shield(self._fail_cancelled())
+            try:
+                await asyncio.wait_for(
+                    asyncio.shield(self._fail_cancelled()), CANCEL_UPDATE_TIMEOUT_S
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "job %s: timed out marking cancelled job failed", self.job_id
+                )
             raise
 
     async def _fail_cancelled(self) -> None:
         try:
+            # Any active state: the in-memory state may lag a just-committed transition.
             await self._finish(
-                JobState.FAILED, GroupStatus.open, failure_reason=CANCELLED_REASON
+                JobState.FAILED,
+                GroupStatus.open,
+                expected=frozenset(ACTIVE_JOB_STATES),
+                failure_reason=CANCELLED_REASON,
             )
         except _Aborted:
             pass

@@ -540,3 +540,67 @@ async def test_redis_locker_refuses_reacquire_on_same_instance():
     assert len(redis.calls) == 1
     await locker.release("k")
     assert redis.calls[-1][-1] == token
+
+
+async def test_cancel_right_after_state_commit_still_fails_job(session_factory, make_deps):
+    """Cancel lands after a transition's commit but before the in-memory state update."""
+    import asyncio
+    import contextlib
+
+    job_id, group = await _seed(session_factory)
+    deps = make_deps([])
+    hit = asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def racing_factory():
+        async with session_factory() as s:
+            yield s
+        if not hit.is_set():
+            async with session_factory() as s2:
+                state = (await s2.get(FixJob, job_id)).state
+            if state == JobState.PREPARING:
+                hit.set()
+                await asyncio.sleep(60)
+
+    deps.session_factory = racing_factory
+    task = asyncio.create_task(run_fix_job(job_id, deps))
+    await asyncio.wait_for(hit.wait(), 60)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    job, grp, _ = await _load(session_factory, job_id)
+    assert job.state == JobState.FAILED
+    assert job.failure_reason == "cancelled or timed out"
+    assert job.finished_at is not None
+    assert grp.status == GroupStatus.open
+    assert await deps.locker.acquire(f"project:{group.project_id}", 60)
+
+
+async def test_cancel_with_stalled_db_does_not_hang(session_factory, make_deps, monkeypatch):
+    import asyncio
+
+    import healcode.worker.job as job_mod
+
+    monkeypatch.setattr(job_mod, "CANCEL_UPDATE_TIMEOUT_S", 0.2)
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([])
+    started = asyncio.Event()
+    unstall = asyncio.Event()
+
+    class SlowLLM:
+        async def complete(self, prompt):
+            started.set()
+            await asyncio.sleep(60)
+
+    async def stalled_fail(self):
+        await unstall.wait()
+
+    deps.llm = SlowLLM()
+    monkeypatch.setattr(job_mod._JobRun, "_fail_cancelled", stalled_fail)
+    task = asyncio.create_task(run_fix_job(job_id, deps))
+    await asyncio.wait_for(started.wait(), 60)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    unstall.set()  # let the orphaned shielded update finish cleanly
+    await asyncio.sleep(0.05)
