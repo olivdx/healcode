@@ -89,7 +89,9 @@ def create_app(
         return response
 
     @app.exception_handler(UiRedirect)
-    async def ui_redirect_handler(_: Request, exc: UiRedirect) -> RedirectResponse:
+    async def ui_redirect_handler(request: Request, exc: UiRedirect) -> Response:
+        if request.headers.get("HX-Request") == "true":
+            return Response(status_code=200, headers={"HX-Redirect": exc.location})
         return RedirectResponse(exc.location, status_code=303)
 
     @app.exception_handler(UiError)
@@ -97,7 +99,10 @@ def create_app(
         path = request.url.path
         if request.headers.get("HX-Request") == "true" and (path == "/app" or path.startswith("/app/")):
             # HTMX swaps only 2xx: answer with an inline alert so the click gives feedback.
-            return await render(request, "partials/inline_error.html", message=exc.message)
+            response = await render(request, "partials/inline_error.html", message=exc.message)
+            response.headers["HX-Retarget"] = "#flash"
+            response.headers["HX-Reswap"] = "innerHTML"
+            return response
         return await render(request, "error.html", status_code=exc.status_code, message=exc.message)
 
     @app.exception_handler(AppConfigError)

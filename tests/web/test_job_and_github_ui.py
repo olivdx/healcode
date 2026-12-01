@@ -237,3 +237,57 @@ async def test_github_sync_route(ctx, session_factory):
     r = await _post(ctx, "/app/github/sync", headers=HX)
     assert r.status_code == 200 and 'role="alert"' in r.text
     assert (await _post(ctx, "/app/github/sync")).status_code == 502
+
+
+async def test_htmx_errors_retarget_flash_region(ctx, session_factory):
+    ctx.app.state.github = FakeGitHub(fail=True)
+    _login(ctx)
+    gid_job, gid = await _job(session_factory, ctx.pid, JobState.FAILED, ext="r")
+    paths = [
+        "/app/github/sync",
+        f"/app/projects/{ctx.pid}/errors/{gid}/fix",
+        f"/app/projects/{ctx.pid}/rotate-key",
+    ]
+    for path in paths:
+        for csrf in (ctx.admin_csrf, "bad"):
+            r = await _post(ctx, path, csrf=csrf, headers=HX)
+            if r.status_code != 200 or 'role="alert"' not in r.text:
+                continue
+            assert r.headers["HX-Retarget"] == "#flash" and r.headers["HX-Reswap"] == "innerHTML"
+    r = await _post(ctx, "/app/github/sync", headers=HX)
+    assert r.headers["HX-Retarget"] == "#flash"
+    r = await _post(ctx, f"/app/projects/{ctx.pid}/rotate-key", csrf="bad", headers=HX)
+    assert r.status_code == 200 and r.headers["HX-Retarget"] == "#flash"
+    r = await _post(ctx, f"/app/projects/{ctx.pid}/errors/{MISSING}/fix", headers=HX)
+    assert r.headers["HX-Retarget"] == "#flash"
+    assert 'id="flash"' in (await ctx.client.get("/app")).text
+
+
+async def test_github_page_shows_client_id_only_public(ctx):
+    ctx.app.state.github = FakeGitHub()
+    _login(ctx)
+    r = await ctx.client.get("/app/github")
+    assert "Iv1.public" in r.text and "SUPER-CLIENT-SECRET" not in r.text
+
+
+async def test_htmx_expired_session_redirects(ctx, session_factory):
+    jid, _ = await _job(session_factory, ctx.pid, JobState.PATCHING)
+    ctx.client.cookies.clear()
+    r = await ctx.client.get(f"/app/jobs/{jid}/status", headers=HX)
+    assert r.status_code == 200 and r.headers["HX-Redirect"] == "/app/login"
+    assert (await ctx.client.get(f"/app/jobs/{jid}/status")).status_code == 303
+
+
+async def test_retry_blocked_when_group_in_review(ctx, session_factory):
+    jid, gid = await _job(session_factory, ctx.pid, JobState.FAILED, gstatus=GroupStatus.pr_open)
+    _login(ctx)
+    r = await ctx.client.get(f"/app/jobs/{jid}")
+    assert "/retry" not in r.text
+    assert (await _post(ctx, f"/app/jobs/{jid}/retry")).status_code == 409
+    r = await _post(ctx, f"/app/jobs/{jid}/retry", headers=HX)
+    assert r.status_code == 200 and 'role="alert"' in r.text
+    r = await _post(ctx, f"/app/jobs/{jid}/retry", csrf="bad")
+    assert r.status_code == 403
+    async with session_factory() as s:
+        n = len((await s.execute(select(FixJob).where(FixJob.group_id == gid))).scalars().all())
+        assert n == 1

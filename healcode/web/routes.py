@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from healcode.api.errors_actions import GroupActionConflict, GroupNotFound, set_group_status
-from healcode.api.jobs import CancelConflict, FixConflict, cancel_queued_job, manual_fix_group
+from healcode.api.jobs import BLOCKING_GROUP_STATES, CancelConflict, FixConflict, cancel_queued_job, manual_fix_group
 from healcode.api.projects import (
     REPO_RE,
     ProjectCreate,
@@ -149,12 +149,28 @@ async def _allowed_installation_id(
     return installation_id if installation_id in allowed else None
 
 
-async def _install_url(request: Request) -> str | None:
+async def _public_app(request: Request) -> tuple[dict[str, object] | None, str | None]:
+    """Public GitHub App fields and a validated install URL (never secrets)."""
     try:
         cfg = await request.app.state.github.ensure_config()
     except (ProviderError, AppConfigError):
-        return None
-    return f"https://github.com/apps/{cfg.slug}/installations/new" if cfg.slug else None
+        return None, None
+    info = {
+        "slug": cfg.slug,
+        "owner_login": getattr(cfg, "owner_login", None),
+        "app_id": getattr(cfg, "app_id", None),
+        "client_id": getattr(cfg, "client_id", None),
+    }
+    url = (
+        f"https://github.com/apps/{cfg.slug}/installations/new"
+        if cfg.slug and SLUG_RE.match(cfg.slug)
+        else None
+    )
+    return info, url
+
+
+async def _install_url(request: Request) -> str | None:
+    return (await _public_app(request))[1]
 
 
 async def _new_form(
@@ -528,13 +544,15 @@ async def _job_or_404(session: AsyncSession, job_id: UUID) -> FixJob:
     return job
 
 
-def _status_ctx(job: FixJob) -> dict[str, object]:
+async def _status_ctx(session: AsyncSession, job: FixJob) -> dict[str, object]:
     active = job.state in ACTIVE_JOB_STATES
+    group = await session.get(ErrorGroup, job.group_id)
+    blocked = group is not None and group.status in BLOCKING_GROUP_STATES
     return {
         "job": job,
         "active": active,
         "can_cancel": job.state == JobState.QUEUED,
-        "can_retry": not active,
+        "can_retry": not active and not blocked,
     }
 
 
@@ -567,7 +585,7 @@ async def job_detail(
         .all()
     )
     return await render(
-        request, "job_detail.html", user=user, attempts=attempts, **_status_ctx(job)
+        request, "job_detail.html", user=user, attempts=attempts, **await _status_ctx(session, job)
     )
 
 
@@ -579,7 +597,7 @@ async def job_status(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     job = await _job_or_404(session, job_id)
-    return await render(request, "partials/job_status.html", **_status_ctx(job))
+    return await render(request, "partials/job_status.html", **await _status_ctx(session, job))
 
 
 @router.post("/jobs/{job_id}/retry", dependencies=[Depends(verify_csrf)])
@@ -622,15 +640,7 @@ async def github_page(
     user: User = Depends(ui_admin),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
-    try:
-        cfg = await request.app.state.github.ensure_config()
-    except (ProviderError, AppConfigError):
-        cfg = None
-    install_url = (
-        f"https://github.com/apps/{cfg.slug}/installations/new"
-        if cfg is not None and cfg.slug and SLUG_RE.match(cfg.slug)
-        else None
-    )
+    cfg, install_url = await _public_app(request)
     rows = (
         await session.execute(select(GitHubInstallation).order_by(GitHubInstallation.id))
     ).scalars()
