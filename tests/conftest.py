@@ -39,3 +39,37 @@ async def session_factory(tmp_path):
 async def session(session_factory):
     async with session_factory() as s:
         yield s
+
+
+_TEST_GIT_ENV_ARGS = [
+    "-c", "user.name=seed", "-c", "user.email=seed@example.com",
+    "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false",
+]
+
+
+@pytest.fixture
+def remote_repo_path(tmp_path):
+    """Bare repo with branch `main` (app.py with a bug, web/index.ts)."""
+    import subprocess
+
+    bare = tmp_path / "remote.git"
+    seed = tmp_path / "seed"
+
+    def git(*args, cwd=None):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, timeout=60)
+
+    git("init", "--bare", "-b", "main", str(bare))
+    git("init", "-b", "main", str(seed))
+    (seed / "web").mkdir()
+    (seed / "app.py").write_text("def total(xs):\n    return sum(xs) / 0\n", newline="\n")
+    (seed / "web" / "index.ts").write_text("export const x = 1;\n", newline="\n")
+    git(*_TEST_GIT_ENV_ARGS, "add", "-A", cwd=seed)
+    git(*_TEST_GIT_ENV_ARGS, "commit", "-m", "seed", cwd=seed)
+    git("push", bare.as_uri(), "main:refs/heads/main", cwd=seed)
+    return bare
+
+
+@pytest.fixture
+def remote_repo(remote_repo_path) -> str:
+    """file:// URL of the seeded bare repo (see `remote_repo_path` for its Path)."""
+    return remote_repo_path.as_uri()
