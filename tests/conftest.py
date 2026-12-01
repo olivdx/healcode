@@ -1,5 +1,6 @@
 import pytest_asyncio
 import pytest
+from cryptography.fernet import Fernet
 
 from healcode.config import Settings
 
@@ -8,6 +9,7 @@ from healcode.config import Settings
 def settings() -> Settings:
     return Settings(
         _env_file=None,
+        secrets_key=Fernet.generate_key().decode(),
         jwt_secret="test-secret-" + "x" * 32,
         database_url="sqlite+aiosqlite:///:memory:",
         github_app_id=1,

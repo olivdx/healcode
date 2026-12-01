@@ -3709,4 +3709,4 @@ cffi = ["cffi (>=1.11)"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "18f95cc5305ca372007be6ab2d5986cd5314df61f8bd1169f3805b6c4dbfd01d"
+content-hash = "6a3093cb127ded1789288c926e9844f0717b47210666fb3cfb91785bbec4c32b"

@@ -2,20 +2,23 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
+from cryptography.fernet import Fernet
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     jwt_secret: str = Field(min_length=32)
+    secrets_key: str
+    setup_token: str | None = Field(default=None, min_length=32)
     database_url: str
     redis_url: str = "redis://localhost:6379"
-    github_app_id: int
-    github_app_private_key: str
-    github_oauth_client_id: str
-    github_oauth_client_secret: str
+    github_app_id: int | None = None
+    github_app_private_key: str | None = None
+    github_oauth_client_id: str | None = None
+    github_oauth_client_secret: str | None = None
     allowed_github_org: str
     admin_github_logins: Annotated[list[str], NoDecode]
     llm_model: str
@@ -34,11 +37,20 @@ class Settings(BaseSettings):
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
 
+    @field_validator("secrets_key")
+    @classmethod
+    def _valid_fernet_key(cls, value: str) -> str:
+        try:
+            Fernet(value.encode())
+        except Exception:
+            raise ValueError("secrets_key must be a valid Fernet key") from None
+        return value
+
     @field_validator("github_app_private_key")
     @classmethod
-    def _expand_escaped_newlines(cls, value: str) -> str:
+    def _expand_escaped_newlines(cls, value: str | None) -> str | None:
         """Allow a single-line PEM with literal backslash-n sequences (handy in .env files)."""
-        if "\n" not in value and "\\n" in value:
+        if value is not None and "\n" not in value and "\\n" in value:
             return value.replace("\\n", "\n")
         return value
 

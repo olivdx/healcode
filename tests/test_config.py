@@ -1,9 +1,11 @@
 import pytest
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
 from healcode.config import Settings
 
 VALID = dict(
+    secrets_key=Fernet.generate_key().decode(),
     jwt_secret="x" * 32,
     database_url="sqlite+aiosqlite:///:memory:",
     github_app_id=1,
@@ -67,3 +69,31 @@ def test_private_key_with_real_newlines_is_untouched():
 @pytest.mark.parametrize("url", ["https://heal.example.com/", "https://heal.example.com//", "https://heal.example.com"])
 def test_public_base_url_trailing_slash_stripped(url):
     assert make(public_base_url=url).public_base_url == "https://heal.example.com"
+
+
+@pytest.mark.parametrize("key", [None, "not-a-fernet-key", "short"])
+def test_settings_requires_valid_secrets_key(key):
+    with pytest.raises(ValidationError) as exc:
+        make(secrets_key=key)
+    if key:
+        assert key not in str(exc.value)
+
+
+def test_settings_github_fields_optional():
+    data = {
+        k: v
+        for k, v in VALID.items()
+        if not k.startswith("github_")
+    }
+    s = Settings(_env_file=None, **data)
+    assert s.github_app_id is None
+    assert s.github_app_private_key is None
+    assert s.github_oauth_client_id is None
+    assert s.github_oauth_client_secret is None
+    assert s.setup_token is None
+
+
+def test_setup_token_min_length():
+    assert make(setup_token="t" * 32).setup_token == "t" * 32
+    with pytest.raises(ValidationError):
+        make(setup_token="t" * 31)

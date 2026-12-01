@@ -14,6 +14,8 @@ from healcode.db.models import (
     ACTIVE_JOB_STATES,
     Base,
     ErrorGroup,
+    GitHubAppRecord,
+    GitHubInstallation,
     FixJob,
     JobState,
     Project,
@@ -145,3 +147,39 @@ async def test_sql_side_datetime_comparison(session_factory):
 async def test_naive_datetime_rejected(session_factory):
     with pytest.raises(Exception, match="naive datetime"):
         await _seed_job(session_factory, datetime.now())
+
+
+def _app_row(id_: int | None = None) -> GitHubAppRecord:
+    kwargs = {} if id_ is None else {"id": id_}
+    return GitHubAppRecord(
+        app_id=123,
+        slug="heal",
+        owner_login="org",
+        client_id="cid",
+        client_secret_enc=b"x",
+        private_key_enc=b"y",
+        **kwargs,
+    )
+
+
+async def test_github_app_single_row(session_factory):
+    async with session_factory() as s:
+        s.add(_app_row())
+        await s.commit()
+        row = (await s.execute(select(GitHubAppRecord))).scalar_one()
+        assert row.id == 1
+        assert row.webhook_secret_enc is None
+        assert row.created_at.tzinfo is not None
+    async with session_factory() as s:
+        s.add(_app_row(2))
+        with pytest.raises(IntegrityError):
+            await s.commit()
+
+
+async def test_github_installation_defaults(session_factory):
+    async with session_factory() as s:
+        s.add(GitHubInstallation(id=99, account_login="org", account_type="Organization"))
+        await s.commit()
+        row = await s.get(GitHubInstallation, 99)
+        assert row.suspended is False
+        assert row.created_at and row.updated_at
