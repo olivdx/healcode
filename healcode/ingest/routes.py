@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from healcode.db.models import Project
 from healcode.db.session import get_session
 from healcode.domain.error_event import ErrorEvent
-from healcode.ingest.service import hash_ingest_key, ingest_event
+from healcode.ingest.service import EnqueueError, hash_ingest_key, ingest_event
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +61,18 @@ async def ingest_generic(
     body = await _read_body(request)
     try:
         event = ErrorEvent.model_validate(json.loads(body))
-    except (ValueError, ValidationError) as exc:
+    except (ValueError, ValidationError, RecursionError) as exc:
         logger.info("rejected ingest payload for project %s: %s", project_id, type(exc).__name__)
         raise HTTPException(status_code=422, detail="invalid payload")
 
-    result = await ingest_event(
-        session, project, event, request.app.state.enqueue, datetime.now(timezone.utc)
-    )
+    try:
+        result = await ingest_event(
+            session, project, event, request.app.state.enqueue, datetime.now(timezone.utc)
+        )
+    except EnqueueError:
+        return JSONResponse(
+            status_code=503, content={"status": "error", "reason": "enqueue_failed"}
+        )
     if result.status == "queued":
         return JSONResponse(
             status_code=202, content={"status": "queued", "job_id": str(result.job_id)}

@@ -176,3 +176,26 @@ async def test_concurrent_duplicate_ingest_creates_one_job(session_factory, monk
         assert group.event_count == 2
         assert group.external_id == compute_fingerprint(event)
     assert len(rec.calls) == 1
+
+
+async def test_race_with_project_attached_to_session_does_not_crash(session_factory, monkeypatch):
+    project = await make_project(session_factory, max_jobs_per_day=0)
+    rec = Recorder()
+    event = make_event()
+    barrier = asyncio.Barrier(2)
+
+    async def hook():
+        await barrier.wait()
+
+    monkeypatch.setattr(service, "_before_group_insert", hook)
+
+    async def run():
+        async with session_factory() as s:
+            attached = await s.get(Project, project.id)
+            return await ingest_event(s, attached, event, rec, NOW)
+
+    results = await asyncio.gather(run(), run())
+    assert [(r.status, r.reason) for r in results] == [("skipped", "budget")] * 2
+    async with session_factory() as s:
+        group = (await s.execute(select(ErrorGroup))).scalar_one()
+        assert group.event_count == 2

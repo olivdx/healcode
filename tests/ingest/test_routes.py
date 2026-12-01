@@ -15,11 +15,17 @@ BODY = {
 }
 
 
+class _Enqueued(list):
+    fail = False
+
+
 @pytest_asyncio.fixture
 async def ctx(session_factory):
-    enqueued = []
+    enqueued = _Enqueued()
 
     async def enqueue(job_id):
+        if enqueued.fail:
+            raise RuntimeError("queue down")
         enqueued.append(job_id)
 
     app = FastAPI()
@@ -104,3 +110,34 @@ async def test_ingest_invalid_payload_422(ctx):
         headers={**auth(), "Content-Type": "application/json"},
     )
     assert r.status_code == 422
+
+
+async def test_ingest_deeply_nested_json_422(ctx):
+    client, pid, _ = ctx
+    r = await client.post(
+        f"/ingest/generic/{pid}",
+        content=b"[" * 200_000,
+        headers={**auth(), "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422
+
+
+async def test_enqueue_failure_returns_503_and_recovers(ctx, session_factory):
+    from sqlalchemy import select
+
+    from healcode.db.models import ErrorGroup, FixJob, GroupStatus, JobState
+
+    client, pid, enqueued = ctx
+    enqueued.fail = True
+    r = await client.post(f"/ingest/generic/{pid}", json=BODY, headers=auth())
+    assert r.status_code == 503
+    assert r.json() == {"status": "error", "reason": "enqueue_failed"}
+    async with session_factory() as s:
+        job = (await s.execute(select(FixJob))).scalar_one()
+        group = (await s.execute(select(ErrorGroup))).scalar_one()
+        assert job.state == JobState.CANCELLED
+        assert job.failure_reason == "enqueue failed: RuntimeError"
+        assert group.status == GroupStatus.open
+    enqueued.fail = False
+    r = await client.post(f"/ingest/generic/{pid}", json=BODY, headers=auth())
+    assert r.status_code == 202

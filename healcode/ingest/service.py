@@ -35,6 +35,10 @@ def new_ingest_key() -> str:
     return secrets.token_urlsafe(32)
 
 
+class EnqueueError(Exception):
+    """Job was committed but could not be enqueued; it has been cancelled."""
+
+
 @dataclass
 class IngestResult:
     status: Literal["queued", "skipped"]
@@ -66,15 +70,19 @@ async def _upsert_group(
             event_count=1,
             last_seen=now,
         )
-        session.add(group)
         try:
-            await session.flush()
+            # SAVEPOINT: a lost race must not roll back or expire the caller's session.
+            async with session.begin_nested():
+                session.add(group)
+                await session.flush()
             return group
         except IntegrityError:
-            await session.rollback()
             logger.info("ingest race on group insert; re-reading existing group")
             group = (await session.execute(stmt)).scalar_one()
     # Atomic increment so concurrent writers do not lose counts.
+    # Ordering invariant: this UPDATE takes the group row lock BEFORE the skip checks
+    # run, so under READ COMMITTED concurrent ingests for the same group are serialized
+    # here and the loser sees the winner's committed job/status when it checks.
     await session.execute(
         update(ErrorGroup)
         .where(ErrorGroup.id == group.id)
@@ -159,5 +167,13 @@ async def ingest_event(
     group.status = GroupStatus.fixing
     await session.commit()
     job_id = job.id
-    await enqueue(job_id)
+    try:
+        await enqueue(job_id)
+    except Exception as exc:
+        logger.exception("enqueue failed for job %s", job_id)
+        job.state = JobState.CANCELLED
+        job.failure_reason = f"enqueue failed: {type(exc).__name__}"
+        group.status = GroupStatus.open
+        await session.commit()
+        raise EnqueueError(str(job_id)) from exc
     return IngestResult(status="queued", job_id=job_id)
