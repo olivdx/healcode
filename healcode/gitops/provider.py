@@ -212,12 +212,17 @@ class GitHubAppProvider:
         except ValueError:
             raise ProviderError(resp.status_code, "malformed response") from None
 
-    async def _paginate(self, url: str, bearer: str, key: str | None) -> list:
+    async def _paginate(
+        self, url: str, bearer: str, key: str | None, limit: int | None = None
+    ) -> list:
         """GET ``url`` and follow ``Link: rel=next``; items come from ``key`` or the top-level list."""
         items: list = []
         next_url: str | None = url
         pages = 0
-        while next_url and pages < _MAX_PAGES:
+        while next_url and (limit is None or len(items) < limit):
+            if pages >= _MAX_PAGES:
+                logger.warning("pagination stopped after %d pages; results truncated", _MAX_PAGES)
+                break
             resp = await self._request("GET", next_url, bearer)
             data = await self._json(resp)
             if key is not None:
@@ -227,7 +232,7 @@ class GitHubAppProvider:
             items.extend(data)
             next_url = _next_link(resp)
             pages += 1
-        return items
+        return items if limit is None else items[:limit]
 
     async def get_installation(self, installation_id: int) -> dict:
         resp = await self._request(
@@ -250,15 +255,7 @@ class GitHubAppProvider:
     async def list_branches(self, installation_id: int, repo_full_name: str) -> list[str]:
         repo = _check_repo(repo_full_name)
         token = await self._installation_token(installation_id)
-        names: list[str] = []
-        next_url: str | None = f"{_API}/repos/{repo}/branches?per_page=100"
-        pages = 0
-        while next_url and len(names) < _MAX_BRANCHES and pages < _MAX_PAGES:
-            resp = await self._request("GET", next_url, token)
-            data = await self._json(resp)
-            if not isinstance(data, list):
-                raise ProviderError(resp.status_code, "malformed response")
-            names.extend(b["name"] for b in data if isinstance(b, dict) and isinstance(b.get("name"), str))
-            next_url = _next_link(resp)
-            pages += 1
-        return names[:_MAX_BRANCHES]
+        items = await self._paginate(
+            f"{_API}/repos/{repo}/branches?per_page=100", token, None, limit=_MAX_BRANCHES
+        )
+        return [b["name"] for b in items if isinstance(b, dict) and isinstance(b.get("name"), str)]

@@ -170,3 +170,75 @@ async def test_configured_provider_caches_and_invalidate_reloads(session_factory
         assert (await cp.ensure_config()).app_id == 11
         cp.invalidate()
         assert (await cp.ensure_config()).app_id == 22
+
+
+async def test_invalidate_during_resolve_does_not_cache_stale(session_factory, settings, pem):
+    import asyncio
+
+    import healcode.github_app.provider as mod
+
+    box = SecretBox(settings.secrets_key)
+    async with session_factory() as s:
+        await save_app_config(s, box, AppConfig(11, "slug", "own", "cid", "csec", pem), None)
+
+    real = mod.resolve_app_config
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def slow(session, st, bx):
+        nonlocal calls
+        calls += 1
+        result = await real(session, st, bx)
+        if calls == 1:
+            entered.set()
+            await release.wait()
+        return result
+
+    mod.resolve_app_config = slow
+    try:
+        async with httpx.AsyncClient() as http:
+            cp = ConfiguredGitHubProvider(session_factory, _unconfigured(settings), http)
+            task = asyncio.create_task(cp.ensure_config())
+            await entered.wait()
+            async with session_factory() as s:
+                await save_app_config(s, box, AppConfig(22, "slug", "own", "cid", "csec", pem), None)
+            cp.invalidate()
+            release.set()
+            assert (await task).app_id == 22
+            assert (await cp.ensure_config()).app_id == 22
+    finally:
+        mod.resolve_app_config = real
+
+
+def _resp(link):
+    return httpx.Response(200, headers={"Link": link} if link else {})
+
+
+def test_next_link_variants():
+    from healcode.gitops.provider import _next_link
+
+    good = f"{API}/x?page=2"
+    assert _next_link(_resp(f'<{API}/x?page=1>; rel="prev", <{good}>; rel="next", <{API}/z>; rel="last"')) == good
+    assert _next_link(_resp(f'<{API}/x?page=1>; rel="prev", <{API}/z>; rel="last"')) is None
+    assert _next_link(_resp(None)) is None
+    assert _next_link(_resp('<http://api.github.com/x>; rel="next"')) is None
+    assert _next_link(_resp('<https://api.github.com.evil/x>; rel="next"')) is None
+    assert _next_link(_resp('<https://api.github.com@evil.example/x>; rel="next"')) is None
+
+
+@respx.mock
+async def test_pagination_cap_logs_warning(pem, caplog):
+    _token_route()
+    respx.get(f"{API}/installation/repositories").mock(
+        return_value=httpx.Response(
+            200,
+            json={"repositories": [{"full_name": "o/a"}]},
+            headers=_link(f"{API}/installation/repositories?per_page=100&page=2"),
+        )
+    )
+    async with httpx.AsyncClient() as http:
+        p = GitHubAppProvider(7, pem, http)
+        with caplog.at_level("WARNING"):
+            names = await p.list_installation_repos(42)
+    assert len(names) == 50
+    assert "truncated" in caplog.text
