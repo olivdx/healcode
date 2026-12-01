@@ -25,7 +25,10 @@ def _read_lines(worktree: Path, filename: str) -> tuple[str, list[str]] | None:
     except (OSError, UnicodeDecodeError):
         logger.debug("context: skipping unreadable frame file")
         return None
-    lines = text.splitlines()
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
     if not lines:
         return None
     return target.relative_to(worktree.resolve()).as_posix(), lines
@@ -47,11 +50,11 @@ def build_context(worktree: Path, frames: list[Frame], max_chars: int = 60_000) 
     for frame in reversed(frames):
         if not frame.in_app:
             continue
-        key = normalize_frame_path(frame.filename)
+        loaded = _read_lines(worktree, frame.filename)
+        if loaded is None:
+            continue
+        key = loaded[0]
         if key not in per_file:
-            loaded = _read_lines(worktree, frame.filename)
-            if loaded is None:
-                continue
             per_file[key] = (loaded, [])  # type: ignore[assignment]
         (rel, lines), windows = per_file[key]  # type: ignore[misc]
         n = len(lines)

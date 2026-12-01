@@ -60,3 +60,18 @@ def test_context_respects_max_chars(tmp_path):
     one = build_context(tmp_path, frames, max_chars=len(full) - 1)
     assert "### b.py" in one and "### a.py" not in one
     assert build_context(tmp_path, frames, max_chars=10) == ""
+
+
+def test_context_form_feed_does_not_shift_line_numbers(tmp_path):
+    (tmp_path / "f.py").write_bytes(b"a\r\nb\x0cc\nd\n")
+    ctx = build_context(tmp_path, [Frame(filename="f.py", lineno=3)])
+    assert f"{2:>5}| b\x0cc\n" in ctx and f"{3:>5}| d\n" in ctx and "(lines 1-3)" in ctx
+
+
+def test_context_same_file_via_different_spellings_is_one_block(tmp_path):
+    _write(tmp_path, "g.py", _lines(300))
+    _write(tmp_path, "sub/x.py", "x\n")
+    ctx = build_context(tmp_path, [Frame(filename="g.py", lineno=250), Frame(filename="sub/../g.py", lineno=10)])
+    assert ctx.count("### g.py") == 2  # two disjoint windows, one file key
+    ctx2 = build_context(tmp_path, [Frame(filename="g.py", lineno=20), Frame(filename="sub/../g.py", lineno=30)])
+    assert ctx2.count("### g.py") == 1
