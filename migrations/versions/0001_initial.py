@@ -85,6 +85,13 @@ def upgrade() -> None:
     with op.batch_alter_table('fix_jobs', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_fix_jobs_group_id'), ['group_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_fix_jobs_project_id'), ['project_id'], unique=False)
+        batch_op.create_index(
+            'uq_fix_jobs_one_active_per_group',
+            ['group_id'],
+            unique=True,
+            sqlite_where=sa.text("state IN ('ANALYZING', 'PATCHING', 'PREPARING', 'PUSHING', 'QUEUED')"),
+            postgresql_where=sa.text("state IN ('ANALYZING', 'PATCHING', 'PREPARING', 'PUSHING', 'QUEUED')"),
+        )
 
     op.create_table('job_attempts',
     sa.Column('id', sa.Uuid(), nullable=False),
@@ -109,6 +116,7 @@ def downgrade() -> None:
 
     op.drop_table('job_attempts')
     with op.batch_alter_table('fix_jobs', schema=None) as batch_op:
+        batch_op.drop_index('uq_fix_jobs_one_active_per_group')
         batch_op.drop_index(batch_op.f('ix_fix_jobs_project_id'))
         batch_op.drop_index(batch_op.f('ix_fix_jobs_group_id'))
 

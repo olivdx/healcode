@@ -2,7 +2,7 @@ import re
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -206,6 +206,8 @@ async def rotate_ingest_key(
 @router.get("/projects/{project_id}/errors")
 async def list_errors(
     project_id: UUID,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     _: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -214,7 +216,9 @@ async def list_errors(
         await session.execute(
             select(ErrorGroup)
             .where(ErrorGroup.project_id == project_id)
-            .order_by(ErrorGroup.last_seen.desc())
+            .order_by(ErrorGroup.last_seen.desc(), ErrorGroup.id)
+            .limit(limit)
+            .offset(offset)
         )
     ).scalars()
     return [group_json(g) for g in rows]

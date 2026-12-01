@@ -199,3 +199,27 @@ async def test_race_with_project_attached_to_session_does_not_crash(session_fact
     async with session_factory() as s:
         group = (await s.execute(select(ErrorGroup))).scalar_one()
         assert group.event_count == 2
+
+
+async def test_ingest_job_conflict_maps_to_skipped_in_progress(session_factory, monkeypatch):
+    project = await make_project(session_factory)
+    rec = Recorder()
+
+    holder = {}
+
+    async def hook():
+        # Simulate a concurrent writer's active job being visible at insert time
+        # (same session: SQLite cannot hold two writers).
+        s = holder["s"]
+        group = (await s.execute(select(ErrorGroup))).scalar_one()
+        s.add(FixJob(group_id=group.id, project_id=project.id, state=JobState.QUEUED))
+        await s.flush()
+
+    monkeypatch.setattr(service, "_before_job_insert", hook)
+    async with session_factory() as s:
+        holder["s"] = s
+        result = await ingest_event(s, project, make_event(), rec, NOW)
+    assert (result.status, result.reason) == ("skipped", "in_progress")
+    assert rec.calls == []
+    async with session_factory() as s:
+        assert (await s.execute(select(func.count()).select_from(FixJob))).scalar_one() == 1

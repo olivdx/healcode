@@ -39,6 +39,10 @@ class EnqueueError(Exception):
     """Job was committed but could not be enqueued; it has been cancelled."""
 
 
+class JobConflictError(Exception):
+    """Another active job already exists for the group."""
+
+
 @dataclass
 class IngestResult:
     status: Literal["queued", "skipped"]
@@ -48,6 +52,10 @@ class IngestResult:
 
 async def _before_group_insert() -> None:
     """Test seam: runs after the group lookup missed and before the insert."""
+
+
+async def _before_job_insert() -> None:
+    """Test seam: runs after the caller's pre-checks and before the job insert."""
 
 
 async def _upsert_group(
@@ -154,7 +162,14 @@ async def start_fix_job(
         state=JobState.QUEUED,
         created_at=now or datetime.now(timezone.utc),
     )
-    session.add(job)
+    await _before_job_insert()
+    try:
+        # SAVEPOINT + partial unique index: at most one active job per group.
+        async with session.begin_nested():
+            session.add(job)
+            await session.flush()
+    except IntegrityError as exc:
+        raise JobConflictError(str(group.id)) from exc
     group.status = GroupStatus.fixing
     await session.commit()
     job_id = job.id
@@ -194,5 +209,9 @@ async def ingest_event(
         await session.commit()
         return IngestResult(status="skipped", reason=reason)
 
-    job = await start_fix_job(session, group, enqueue, now)
+    try:
+        job = await start_fix_job(session, group, enqueue, now)
+    except JobConflictError:
+        await session.commit()
+        return IngestResult(status="skipped", reason="in_progress")
     return IngestResult(status="queued", job_id=job.id)

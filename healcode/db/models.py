@@ -9,10 +9,12 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
     Uuid,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -156,8 +158,24 @@ class ErrorEvent(Base):
     received_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
 
 
+_ACTIVE_WHERE = text(
+    "state IN ("
+    + ", ".join(f"'{m.value}'" for m in sorted(ACTIVE_JOB_STATES, key=lambda m: m.value))
+    + ")"
+)
+
+
 class FixJob(Base):
     __tablename__ = "fix_jobs"
+    __table_args__ = (
+        Index(
+            "uq_fix_jobs_one_active_per_group",
+            "group_id",
+            unique=True,
+            sqlite_where=_ACTIVE_WHERE,
+            postgresql_where=_ACTIVE_WHERE,
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("error_groups.id"), index=True)

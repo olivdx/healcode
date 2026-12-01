@@ -101,3 +101,75 @@ async def test_cancel_only_queued(ctx):
     assert (await _group(ctx)).status == GroupStatus.open
     again = await ctx.client.post(f"/jobs/{active}/cancel", headers=ctx.member_h)
     assert again.status_code == 409
+
+
+async def test_db_rejects_second_active_job_for_group(ctx):
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    await ctx.make_job(JobState.QUEUED)
+    with pytest.raises(IntegrityError):
+        await ctx.make_job(JobState.PATCHING)
+    await ctx.make_job(JobState.FAILED)  # inactive states are unconstrained
+
+
+async def test_concurrent_manual_fix_one_202_one_409(ctx, monkeypatch):
+    import asyncio
+
+    from healcode.ingest import service
+
+    barrier = asyncio.Barrier(2)
+
+    async def hook():
+        await barrier.wait()
+
+    monkeypatch.setattr(service, "_before_job_insert", hook)
+    url = f"/projects/{ctx.pid}/errors/{ctx.gid}/fix"
+    r1, r2 = await asyncio.gather(
+        ctx.client.post(url, headers=ctx.member_h),
+        ctx.client.post(url, headers=ctx.member_h),
+    )
+    assert sorted([r1.status_code, r2.status_code]) == [202, 409]
+    assert len(ctx.enqueued) == 1
+    async with ctx.session_factory() as s:
+        from sqlalchemy import func, select
+
+        n = (await s.execute(select(func.count()).select_from(FixJob))).scalar_one()
+        assert n == 1
+
+
+async def test_cancel_loses_race_with_worker_409(ctx, monkeypatch):
+    from healcode.api import jobs as jobs_mod
+
+    jid = await ctx.make_job(JobState.QUEUED)
+    async with ctx.session_factory() as s:
+        g = await s.get(ErrorGroup, ctx.gid)
+        g.status = GroupStatus.fixing
+        await s.commit()
+
+    async def hook():
+        async with ctx.session_factory() as s:
+            j = await s.get(FixJob, jid)
+            j.state = JobState.PREPARING
+            await s.commit()
+
+    monkeypatch.setattr(jobs_mod, "_before_cancel_update", hook)
+    r = await ctx.client.post(f"/jobs/{jid}/cancel", headers=ctx.member_h)
+    assert r.status_code == 409
+    async with ctx.session_factory() as s:
+        assert (await s.get(FixJob, jid)).state == JobState.PREPARING
+    assert (await _group(ctx)).status == GroupStatus.fixing
+
+
+async def test_list_pagination_bounds(ctx):
+    for _ in range(3):
+        await ctx.make_job(JobState.FAILED)
+    base = f"/projects/{ctx.pid}/jobs"
+    r = await ctx.client.get(base, params={"limit": 2}, headers=ctx.member_h)
+    assert len(r.json()) == 2
+    r = await ctx.client.get(base, params={"limit": 2, "offset": 2}, headers=ctx.member_h)
+    assert len(r.json()) == 1
+    for bad in ({"limit": 0}, {"limit": 201}, {"offset": -1}):
+        for path in (base, f"/projects/{ctx.pid}/errors"):
+            r = await ctx.client.get(path, params=bad, headers=ctx.member_h)
+            assert r.status_code == 422, (path, bad)

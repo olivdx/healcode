@@ -2,9 +2,9 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from healcode.api.projects import get_project_or_404
@@ -19,7 +19,7 @@ from healcode.db.models import (
     User,
 )
 from healcode.db.session import get_session
-from healcode.ingest.service import EnqueueError, start_fix_job
+from healcode.ingest.service import EnqueueError, JobConflictError, start_fix_job
 
 router = APIRouter()
 
@@ -63,6 +63,8 @@ async def _manual_fix(request: Request, session: AsyncSession, group: ErrorGroup
         raise HTTPException(status_code=409, detail="a job is already active for this group")
     try:
         job = await start_fix_job(session, group, request.app.state.enqueue)
+    except JobConflictError:
+        raise HTTPException(status_code=409, detail="a job is already active for this group")
     except EnqueueError:
         return JSONResponse(
             status_code=503, content={"status": "error", "reason": "enqueue_failed"}
@@ -70,9 +72,15 @@ async def _manual_fix(request: Request, session: AsyncSession, group: ErrorGroup
     return JSONResponse(status_code=202, content=job_json(job))
 
 
+async def _before_cancel_update() -> None:
+    """Test seam: runs after the job was read and before the conditional update."""
+
+
 @router.get("/projects/{project_id}/jobs")
 async def list_jobs(
     project_id: UUID,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     _: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -81,7 +89,9 @@ async def list_jobs(
         await session.execute(
             select(FixJob)
             .where(FixJob.project_id == project_id)
-            .order_by(FixJob.created_at.desc())
+            .order_by(FixJob.created_at.desc(), FixJob.id)
+            .limit(limit)
+            .offset(offset)
         )
     ).scalars()
     return [job_json(j) for j in rows]
@@ -150,12 +160,20 @@ async def cancel_job(
     session: AsyncSession = Depends(get_session),
 ):
     job = await _get_job_or_404(session, job_id)
-    if job.state != JobState.QUEUED:
+    await _before_cancel_update()
+    # Conditional update: a worker that already moved the job on must win.
+    result = await session.execute(
+        update(FixJob)
+        .where(FixJob.id == job_id, FixJob.state == JobState.QUEUED)
+        .values(state=JobState.CANCELLED, finished_at=datetime.now(timezone.utc))
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        await session.rollback()
         raise HTTPException(status_code=409, detail="only queued jobs can be cancelled")
-    job.state = JobState.CANCELLED
-    job.finished_at = datetime.now(timezone.utc)
     group = await session.get(ErrorGroup, job.group_id)
     if group is not None and group.status == GroupStatus.fixing:
         group.status = GroupStatus.open
     await session.commit()
+    await session.refresh(job)
     return job_json(job)
