@@ -25,7 +25,8 @@ async def test_app_unauthenticated_redirects_to_login(ctx):
     r = await ctx.client.get("/app")
     assert r.status_code == 303
     assert r.headers["location"] == "/app/login"
-    r = await ctx.client.get("/app", cookies={ctx.cookie: "garbage"})
+    _login(ctx, "garbage")
+    r = await ctx.client.get("/app")
     assert r.status_code == 303
 
 
@@ -98,9 +99,8 @@ async def test_logout_clears_cookie(ctx):
     assert r.headers["location"] == "/app/login"
     cookie = r.headers["set-cookie"].lower()
     assert "hc_session=" in cookie and ("max-age=0" in cookie or "expires=" in cookie)
-    r2 = await ctx.client.post(
-        "/app/logout", headers={"X-CSRF-Token": ctx.admin_csrf}, cookies={ctx.cookie: ctx.admin_session}
-    )
+    _login(ctx)
+    r2 = await ctx.client.post("/app/logout", headers={"X-CSRF-Token": ctx.admin_csrf})
     assert r2.status_code == 303
 
 
@@ -214,3 +214,23 @@ async def test_ui_post_with_invalid_session_redirects_to_login(ctx):
     _login(ctx, "garbage")
     r = await ctx.client.post("/app/logout", data={"csrf_token": "x"})
     assert r.status_code == 303 and r.headers["location"] == "/app/login"
+
+
+async def test_malformed_cookie_header_cannot_hide_session_from_csrf(ctx):
+    for prefix in ("a=b c", 'a="x'):
+        r = await ctx.client.post(
+            "/projects", json=NEW, headers={"Cookie": f"{prefix}; hc_session={ctx.admin_session}"}
+        )
+        assert r.status_code == 403, prefix
+
+
+async def test_error_page_survives_db_failure_in_user_lookup(ctx):
+    class Boom:
+        def __call__(self):
+            raise RuntimeError("db down")
+
+    ctx.app.state.session_factory = Boom()
+    _login(ctx, ctx.member_session)
+    r = await ctx.client.post("/app/logout")
+    assert r.status_code == 403
+    assert "text/html" in r.headers["content-type"]

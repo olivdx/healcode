@@ -1,5 +1,6 @@
 """Jinja2 rendering helper (autoescape is always on)."""
 
+import logging
 from pathlib import Path
 
 from fastapi import Request
@@ -10,6 +11,8 @@ from healcode.auth.deps import SESSION_COOKIE
 from healcode.auth.tokens import InvalidSession, decode_session_token
 from healcode.db.models import User
 from healcode.web.csrf import csrf_token_for
+
+logger = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).parent
 TEMPLATE_DIR = WEB_DIR / "templates"
@@ -26,8 +29,12 @@ async def _session_user(request: Request, session_token: str | None) -> User | N
         user_id = decode_session_token(session_token, request.app.state.settings)
     except InvalidSession:
         return None
-    async with factory() as session:
-        return await session.get(User, user_id)
+    try:
+        async with factory() as session:
+            return await session.get(User, user_id)
+    except Exception:  # error pages must still render when the DB is unavailable
+        logger.warning("could not resolve session user for page rendering")
+        return None
 
 
 async def render(

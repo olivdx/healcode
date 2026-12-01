@@ -81,8 +81,8 @@ def create_app(
     async def security_headers(request: Request, call_next) -> Response:
         response = await call_next(request)
         if response.headers.get("content-type", "").startswith("text/html"):
-            # form-action is not covered by default-src; the setup manifest form must be
-            # able to POST to github.com.
+            # default-src does not cover form-action (left unrestricted on purpose: the setup
+            # manifest form POSTs to github.com); frame-ancestors blocks clickjacking.
             response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Referrer-Policy"] = "same-origin"

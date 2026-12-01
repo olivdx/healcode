@@ -11,6 +11,7 @@ from healcode.web.errors import LOGIN_PATH, UiError, UiRedirect
 
 __all__ = ["LOGIN_PATH", "UiError", "UiRedirect", "ui_admin", "ui_user"]
 
+
 async def ui_user(request: Request, session: AsyncSession = Depends(get_session)) -> User:
     token = request.cookies.get(SESSION_COOKIE)
     if not token:

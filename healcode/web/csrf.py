@@ -8,9 +8,9 @@ regardless of any Authorization header, because the cookie wins in `current_user
 import hashlib
 import hmac
 import json
-from http.cookies import CookieError, SimpleCookie
 
 from fastapi import Request
+from starlette.requests import cookie_parser
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from healcode.auth.deps import SESSION_COOKIE
@@ -63,15 +63,6 @@ def _is_exempt(path: str) -> bool:
     return path in EXEMPT_PATHS or path.startswith(EXEMPT_PREFIXES)
 
 
-def _parse_cookies(header: str) -> dict[str, str]:
-    jar: SimpleCookie = SimpleCookie()
-    try:
-        jar.load(header)
-    except CookieError:
-        return {}
-    return {k: m.value for k, m in jar.items()}
-
-
 class CookieApiCsrfMiddleware:
     """Requires a matching `X-CSRF-Token` header on cookie-authenticated unsafe requests."""
 
@@ -83,7 +74,7 @@ class CookieApiCsrfMiddleware:
             await self.app(scope, receive, send)
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        session_token = _parse_cookies(headers.get("cookie", "")).get(SESSION_COOKIE)
+        session_token = cookie_parser(headers.get("cookie", "")).get(SESSION_COOKIE)
         if session_token is None:  # pure Bearer / unauthenticated: nothing for a browser to ride
             await self.app(scope, receive, send)
             return
