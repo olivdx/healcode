@@ -23,6 +23,9 @@ _API_VERSION = "2022-11-28"
 _TIMEOUT = 30.0
 _REFRESH_MARGIN = timedelta(minutes=5)
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_LINK_RE = re.compile(r"<([^>]*)>([^,<]*)")
+_MAX_BRANCHES = 1000
+_MAX_PAGES = 50
 
 
 class ProviderError(Exception):
@@ -71,6 +74,21 @@ def _github_message(resp: httpx.Response) -> str:
     except ValueError:
         pass
     return "unexpected response"
+
+
+def _next_link(resp: httpx.Response) -> str | None:
+    """Return the ``rel="next"`` URL from a Link header, only if it targets the GitHub API."""
+    header = resp.headers.get("link")
+    if not header:
+        return None
+    for url, params in _LINK_RE.findall(header):
+        rels = re.findall(r'rel\s*=\s*"?([^";]+)"?', params)
+        if any("next" in rel.split() for rel in rels):
+            if url.startswith(_API + "/"):
+                return url
+            logger.warning("refusing to follow pagination link to a foreign host")
+            return None
+    return None
 
 
 class GitHubAppProvider:
@@ -187,3 +205,60 @@ class GitHubAppProvider:
             except ProviderError as exc:
                 logger.warning("failed to label PR %s#%s: %s", repo, number, exc)
         return url
+
+    async def _json(self, resp: httpx.Response) -> object:
+        try:
+            return resp.json()
+        except ValueError:
+            raise ProviderError(resp.status_code, "malformed response") from None
+
+    async def _paginate(self, url: str, bearer: str, key: str | None) -> list:
+        """GET ``url`` and follow ``Link: rel=next``; items come from ``key`` or the top-level list."""
+        items: list = []
+        next_url: str | None = url
+        pages = 0
+        while next_url and pages < _MAX_PAGES:
+            resp = await self._request("GET", next_url, bearer)
+            data = await self._json(resp)
+            if key is not None:
+                data = data.get(key) if isinstance(data, dict) else None
+            if not isinstance(data, list):
+                raise ProviderError(resp.status_code, "malformed response")
+            items.extend(data)
+            next_url = _next_link(resp)
+            pages += 1
+        return items
+
+    async def get_installation(self, installation_id: int) -> dict:
+        resp = await self._request(
+            "GET", f"{_API}/app/installations/{int(installation_id)}", self._app_jwt()
+        )
+        data = await self._json(resp)
+        if not isinstance(data, dict):
+            raise ProviderError(resp.status_code, "malformed response")
+        return data
+
+    async def list_installations(self) -> list[dict]:
+        items = await self._paginate(f"{_API}/app/installations?per_page=100", self._app_jwt(), None)
+        return [i for i in items if isinstance(i, dict)]
+
+    async def list_installation_repos(self, installation_id: int) -> list[str]:
+        token = await self._installation_token(installation_id)
+        items = await self._paginate(f"{_API}/installation/repositories?per_page=100", token, "repositories")
+        return [r["full_name"] for r in items if isinstance(r, dict) and isinstance(r.get("full_name"), str)]
+
+    async def list_branches(self, installation_id: int, repo_full_name: str) -> list[str]:
+        repo = _check_repo(repo_full_name)
+        token = await self._installation_token(installation_id)
+        names: list[str] = []
+        next_url: str | None = f"{_API}/repos/{repo}/branches?per_page=100"
+        pages = 0
+        while next_url and len(names) < _MAX_BRANCHES and pages < _MAX_PAGES:
+            resp = await self._request("GET", next_url, token)
+            data = await self._json(resp)
+            if not isinstance(data, list):
+                raise ProviderError(resp.status_code, "malformed response")
+            names.extend(b["name"] for b in data if isinstance(b, dict) and isinstance(b.get("name"), str))
+            next_url = _next_link(resp)
+            pages += 1
+        return names[:_MAX_BRANCHES]
