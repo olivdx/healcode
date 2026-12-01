@@ -113,7 +113,7 @@ def group_json(g: ErrorGroup) -> dict[str, Any]:
     }
 
 
-def _ingest_url(request: Request, project: Project) -> str:
+def ingest_url(request: Request, project: Project) -> str:
     base = request.app.state.settings.public_base_url.rstrip("/")
     return f"{base}/ingest/generic/{project.id}"
 
@@ -125,6 +125,24 @@ async def get_project_or_404(session: AsyncSession, project_id: UUID) -> Project
     return project
 
 
+async def create_project_record(session: AsyncSession, data: ProjectCreate) -> tuple[Project, str]:
+    """Persist a new project and return it with its plaintext ingest key (shown once)."""
+    key = new_ingest_key()
+    project = Project(
+        name=data.name,
+        repo_full_name=data.repo_full_name,
+        github_installation_id=data.github_installation_id,
+        base_branch=data.base_branch,
+        mode=data.mode,
+        path_mappings=[m.model_dump(by_alias=True) for m in data.path_mappings],
+        guardrails=data.guardrails,
+        ingest_key_hash=hash_ingest_key(key),
+    )
+    session.add(project)
+    await session.commit()
+    return project, key
+
+
 @router.post("/projects", status_code=201)
 async def create_project(
     body: ProjectCreate,
@@ -132,22 +150,10 @@ async def create_project(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_session),
 ):
-    key = new_ingest_key()
-    project = Project(
-        name=body.name,
-        repo_full_name=body.repo_full_name,
-        github_installation_id=body.github_installation_id,
-        base_branch=body.base_branch,
-        mode=body.mode,
-        path_mappings=[m.model_dump(by_alias=True) for m in body.path_mappings],
-        guardrails=body.guardrails,
-        ingest_key_hash=hash_ingest_key(key),
-    )
-    session.add(project)
-    await session.commit()
+    project, key = await create_project_record(session, body)
     return {
         **project_json(project),
-        "ingest_url": _ingest_url(request, project),
+        "ingest_url": ingest_url(request, project),
         "ingest_key": key,
     }
 
@@ -200,7 +206,7 @@ async def rotate_ingest_key(
     key = new_ingest_key()
     project.ingest_key_hash = hash_ingest_key(key)
     await session.commit()
-    return {"ingest_key": key, "ingest_url": _ingest_url(request, project)}
+    return {"ingest_key": key, "ingest_url": ingest_url(request, project)}
 
 
 @router.get("/projects/{project_id}/errors")

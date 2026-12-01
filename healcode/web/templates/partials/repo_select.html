@@ -1,0 +1,10 @@
+{% if error %}
+<p role="alert">{{ error }}</p>
+{% else %}
+<label>Repo
+  <select name="repo" hx-get="/app/partials/branches" hx-target="#branch-field" hx-trigger="change" hx-include="[name='installation_id'], this" required>
+    <option value="">-- chọn --</option>
+    {% for r in repos %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+  </select>
+</label>
+{% endif %}

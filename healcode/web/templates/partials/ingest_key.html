@@ -1,0 +1,11 @@
+<h1>Project đã được tạo</h1>
+<p>Lưu ingest key ngay bây giờ: nó chỉ hiển thị một lần.</p>
+<dl>
+  <dt>Ingest URL</dt><dd><code>{{ ingest_url }}</code></dd>
+  <dt>Ingest key</dt><dd><code>{{ ingest_key }}</code></dd>
+</dl>
+<p>Gửi thử một lỗi:</p>
+<pre>curl -X POST "{{ ingest_url }}" \
+  -H "Authorization: Bearer {{ ingest_key }}" -H "Content-Type: application/json" \
+  -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},"stacktrace":[{"filename":"app.py","lineno":2,"function":"total"}]}'</pre>
+<p><a href="/app/projects/{{ project.id }}">Mở project</a></p>
