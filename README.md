@@ -4,60 +4,25 @@
 
 ## Overview
 
-HealCode is an advanced AI-powered code improvement system that automatically analyzes your codebase, detects potential issues, and creates pull requests with intelligent fixes and enhancements. HealCode seamlessly integrates into your development workflow to maintain code quality without disrupting your coding flow.
+HealCode nhận lỗi runtime qua một endpoint JSON (tích hợp Sentry ở giai đoạn sau), nhờ LLM đề xuất bản sửa, rồi mở **draft PR** để con người xem xét. Code không bao giờ được chạy.
 
-## Key Features
+## Tính năng chính
 
-### **AI-Powered Code Analysis**
-- Intelligent bug detection and code smell identification
-- Context-aware code improvements using advanced AI models (GPT-4/CodeLlama)
-- Maintains your code's original style and intent
+- **Nhận lỗi**: endpoint ingest JSON theo từng project, xác thực bằng ingest key.
+- **AI sinh bản sửa**: LLM trả về các thay đổi dạng search/replace có giới hạn kích thước; path nhạy cảm bị chặn.
+- **Kiểm tra tĩnh**: chỉ kiểm tra cú pháp, không thực thi code.
+- **Git/PR**: push branch `healcode/...` và mở draft PR gắn nhãn `healcode:unverified` qua GitHub App.
+- **Đăng nhập & phân quyền**: GitHub OAuth giới hạn theo org, vai trò admin/member.
 
-### **Automated Code Fixing**
-- ESLint integration for automated code formatting
-- Smart refactoring suggestions
-- Automatic application of best practices
+## Kiến trúc
 
-### **Seamless Git Integration**
-- Multi-provider Git support (GitHub, GitLab, Bitbucket)
-- Automated pull request creation
-- Branch management and conflict resolution
-- Webhook integration for real-time triggers
+### Thành phần chính
 
-### **Advanced Code Search**
-- Zoekt-powered code search engine
-- Fast semantic code discovery
-- Context-aware code analysis
-
-### **Enterprise-Grade Security**
-- Secure credential management with encryption
-- Role-based access control (RBAC)
-- Audit logging and compliance support
-
-## Architecture
-
-HealCode follows a modern microservices architecture with the following core components:
-
-```
-┌─────────────────────────────────────────────────┐
-│                API Layer                        │
-├─────────────────────────────────────────────────┤
-│              Business Logic Layer               │
-├─────────────────────────────────────────────────┤
-│               Data Access Layer                 │
-├─────────────────────────────────────────────────┤
-│              Infrastructure Layer               │
-└─────────────────────────────────────────────────┘
-```
-
-### Core Components
-
-- **Git Operations Engine**: Advanced Git operations with GitPython integration
-- **AI Processing Engine**: Code analysis and improvement generation
-- **Search Engine**: Zoekt-powered code search and indexing
-- **Webhook Processor**: Real-time Git provider event handling
-- **Credentials Manager**: Secure credential storage and management
-- **Build Trigger System**: Automated CI/CD pipeline integration
+- **API** (FastAPI): ingest, projects, jobs, đăng nhập GitHub.
+- **Worker** (arq + Redis): xử lý job sửa lỗi bất đồng bộ.
+- **Postgres**: lưu project, job, trạng thái (migrations bằng Alembic).
+- **Git mirror/worktree**: clone mirror và worktree riêng cho từng job.
+- **LLM provider** qua LangChain (cấu hình bằng `LLM_MODEL`).
 
 ## Chạy HealCode v2
 
@@ -125,7 +90,7 @@ We welcome contributions! Please see our [Contributing Guidelines](CONTRIBUTING.
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+Dự án phát hành theo giấy phép MIT.
 
 ## 🆘 Support
 
@@ -136,9 +101,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ## Acknowledgments
 
 - Built with [FastAPI](https://fastapi.tiangolo.com/)
-- Powered by [GitPython](https://gitpython.readthedocs.io/)
-- Search powered by [Zoekt](https://github.com/google/zoekt)
-- AI integration with OpenAI GPT models
+- Task queue by [arq](https://arq-docs.helpmanual.io/)
+- LLM integration via [LangChain](https://www.langchain.com/)
 
 ---
 
