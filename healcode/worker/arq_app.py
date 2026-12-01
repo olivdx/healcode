@@ -13,14 +13,17 @@ from arq import Retry, create_pool
 from arq.connections import ArqRedis, RedisSettings
 
 from healcode.config import get_settings
+from healcode.logging import configure_logging
 from healcode.db.session import make_engine, make_session_factory
 from healcode.fixer.llm import LangChainLLM
 from healcode.gitops.provider import GitHubAppProvider
 from healcode.db.models import JobState
 from healcode.worker.job import (
+    JOB_TIMEOUT_S,
     Deferred,
     RedisLocker,
     WorkerDeps,
+    fail_interrupted_job,
     give_up_deferred_job,
     run_fix_job,
 )
@@ -55,6 +58,11 @@ async def enqueue_fix_job(job_id: UUID) -> None:
 
 
 async def fix_job(ctx: dict[str, Any], job_id: str) -> str:
+    if ctx.get("job_try", 1) > 1:
+        # A re-run of a job whose previous try died mid-pipeline (OOM, node loss,
+        # SIGKILL) would otherwise see a non-QUEUED job, skip it and leave it active.
+        if await fail_interrupted_job(UUID(job_id), ctx["deps"]):
+            return JobState.FAILED.value
     try:
         state = await run_fix_job(UUID(job_id), ctx["deps"])
     except Deferred:
@@ -67,6 +75,7 @@ async def fix_job(ctx: dict[str, Any], job_id: str) -> str:
 
 
 async def on_startup(ctx: dict[str, Any]) -> None:
+    configure_logging()
     settings = get_settings()
     http = httpx.AsyncClient(timeout=30.0)
     engine = make_engine(settings.database_url)
@@ -99,6 +108,6 @@ class WorkerSettings:
         os.environ.get("REDIS_URL", "redis://localhost:6379")
     )
     max_jobs = 4
-    job_timeout = 1800
-    # Deferrals (project locked) count as tries: 80 x 30s = 40 min > the 30 min lock TTL.
+    job_timeout = JOB_TIMEOUT_S
+    # Deferrals (project locked) count as tries: 80 x 30s = 40 min > the 32 min lock TTL.
     max_tries = 80

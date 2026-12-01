@@ -59,6 +59,8 @@ services:
   worker:
     <<: *healcode
     command: ["arq", "healcode.worker.arq_app.WorkerSettings"]
+    # Give in-flight jobs time to mark themselves failed and clean up on `docker stop`.
+    stop_grace_period: 60s
     volumes:
       - workspaces:/app/var/workspaces
     depends_on:

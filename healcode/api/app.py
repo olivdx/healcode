@@ -12,6 +12,7 @@ from healcode.auth.github_oauth import router as auth_router
 from healcode.config import Settings, get_settings
 from healcode.db.session import make_engine, make_session_factory
 from healcode.ingest.routes import router as ingest_router
+from healcode.logging import configure_logging
 
 
 async def _default_enqueue(job_id: UUID) -> None:
@@ -27,6 +28,7 @@ def create_app(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     enqueue: Callable[[UUID], Awaitable[None]] | None = None,
 ) -> FastAPI:
+    configure_logging()
     settings = settings or get_settings()
     if session_factory is None:
         session_factory = make_session_factory(make_engine(settings.database_url))
@@ -48,7 +50,7 @@ def create_app(
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.public_base_url.rstrip("/")],
+        allow_origins=[settings.public_base_url],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

@@ -604,3 +604,124 @@ async def test_cancel_with_stalled_db_does_not_hang(session_factory, make_deps, 
         await asyncio.wait_for(task, 10)
     unstall.set()  # let the orphaned shielded update finish cleanly
     await asyncio.sleep(0.05)
+
+
+# -- final-review fixes ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw_fp",
+    ["x" * 307, "has spaces ~tilde~ ../dots/.. @{at} ^caret: ?*[", "refs/heads/x.lock", "-dash"],
+)
+def test_branch_from_hostile_fingerprint_is_a_valid_ref(raw_fp):
+    import uuid
+
+    from healcode.domain.error_event import compute_fingerprint
+    from healcode.worker.job import branch_name
+
+    ev = ErrorEvent(exception_type="E", fingerprint=raw_fp)
+    branch = branch_name(compute_fingerprint(ev), uuid.uuid4())
+    assert branch.startswith("healcode/err-") and len(branch) <= 255
+    subprocess.run(["git", "check-ref-format", "--branch", branch], check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("external_id", ["a b~c..d", "../../x", "a@{b}^c:d?e*f[g", ""])
+def test_branch_name_sanitizes_unexpected_external_ids(external_id):
+    import uuid
+
+    from healcode.worker.job import branch_name
+
+    branch = branch_name(external_id, uuid.uuid4())
+    subprocess.run(["git", "check-ref-format", "--branch", branch], check=True, capture_output=True)
+
+
+def test_branch_name_keeps_hex_external_id():
+    import uuid
+
+    from healcode.worker.job import branch_name
+
+    jid = uuid.uuid4()
+    assert branch_name("0123456789abcdef" * 2, jid) == f"healcode/err-0123456789abcdef-{jid.hex[:8]}"
+
+
+async def test_unexpected_error_logs_redacted_traceback(
+    session_factory, make_deps, fake_llm_cls, caplog
+):
+    import logging
+
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([])
+
+    class ExplodingLLM(fake_llm_cls):
+        async def complete(self, prompt):
+            raise RuntimeError(f"kaboom Authorization: Basic {AUTH_SECRET}")
+
+    deps.llm = ExplodingLLM([])
+    with caplog.at_level(logging.ERROR, logger="healcode.worker.job"):
+        assert await run_fix_job(job_id, deps) == JobState.FAILED
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert errors, "unexpected failure must be logged at ERROR"
+    text = "\n".join(r.getMessage() for r in errors)
+    assert "Traceback" in text and "RuntimeError" in text and "kaboom" in text
+    assert AUTH_SECRET not in caplog.text
+    assert all(r.exc_info is None for r in errors)
+    job, grp, _ = await _load(session_factory, job_id)
+    assert job.failure_reason == "unexpected error: RuntimeError"
+    assert grp.status == GroupStatus.open
+
+
+def test_lock_ttl_outlives_job_timeout():
+    from healcode.worker import arq_app
+    from healcode.worker.job import LOCK_TTL_S
+
+    ws = arq_app.WorkerSettings
+    assert LOCK_TTL_S > ws.job_timeout
+    # deferral window must outlast a lock held by a job that runs to its timeout
+    assert ws.max_tries * arq_app.DEFER_S > LOCK_TTL_S
+
+
+@pytest.mark.parametrize("state", [JobState.PREPARING, JobState.PATCHING, JobState.PUSHING])
+async def test_fail_interrupted_job_fails_active_job_and_reopens_group(
+    session_factory, make_deps, state
+):
+    from healcode.worker.job import fail_interrupted_job
+
+    job_id, _ = await _seed(session_factory, job_state=state)
+    deps = make_deps([])
+    assert await fail_interrupted_job(job_id, deps) is True
+    job, grp, _ = await _load(session_factory, job_id)
+    assert job.state == JobState.FAILED
+    assert job.failure_reason == "worker interrupted"
+    assert job.finished_at is not None
+    assert grp.status == GroupStatus.open
+
+
+@pytest.mark.parametrize(
+    "state", [JobState.QUEUED, JobState.PR_OPENED, JobState.FAILED, JobState.CANCELLED]
+)
+async def test_fail_interrupted_job_leaves_queued_and_terminal_jobs(
+    session_factory, make_deps, state
+):
+    from healcode.worker.job import fail_interrupted_job
+
+    job_id, _ = await _seed(session_factory, job_state=state)
+    deps = make_deps([])
+    assert await fail_interrupted_job(job_id, deps) is False
+    job, grp, _ = await _load(session_factory, job_id)
+    assert job.state == state
+    assert grp.status == GroupStatus.fixing
+
+
+async def test_fail_interrupted_job_removes_dead_worktree(session_factory, make_deps):
+    from healcode.gitops.workspace import GitWorkspace
+    from healcode.worker.job import branch_name, fail_interrupted_job
+
+    job_id, group = await _seed(session_factory, job_state=JobState.PATCHING)
+    deps = make_deps([])
+    # Simulate the dead try: mirror + worktree left behind.
+    ws = GitWorkspace(deps.workspace_root, deps.provider.clone_url("acme/demo"), None)
+    ws.ensure_mirror()
+    path, _ = ws.add_worktree(job_id, "main", branch_name(group.external_id, job_id))
+    assert path.exists()
+    assert await fail_interrupted_job(job_id, deps) is True
+    assert not path.exists()

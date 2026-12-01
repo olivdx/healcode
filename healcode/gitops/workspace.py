@@ -15,8 +15,10 @@ from uuid import UUID
 
 import portalocker
 
-_TIMEOUT = 120
-_LOCK_TIMEOUT = 300
+_TIMEOUT = 120  # local git operations
+_NETWORK_TIMEOUT = 900  # fetch/push against the remote (large repos, slow links)
+# Waiters for the mirror lock must outlast a holder's longest network operation.
+_LOCK_TIMEOUT = _NETWORK_TIMEOUT + 60
 _BOT_NAME = "healcode[bot]"
 _BOT_EMAIL = "healcode-bot@users.noreply.github.com"
 _BRANCH_PREFIX = "healcode/"
@@ -94,7 +96,9 @@ class GitWorkspace:
         sub = args[2] if args[0] == "-C" else args[0]
         try:
             result = subprocess.run(
-                cmd, check=True, capture_output=True, timeout=_TIMEOUT,
+                cmd, check=True, capture_output=True,
+                # Only remote operations carry auth, so auth == network here.
+                timeout=_NETWORK_TIMEOUT if auth else _TIMEOUT,
                 env=self._env(auth),
             )
         except subprocess.CalledProcessError as exc:

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
             return [part.strip() for part in value.split(",") if part.strip()]
         return value
 
+    @field_validator("public_base_url")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
     @field_validator("github_app_private_key")
     @classmethod
     def _expand_escaped_newlines(cls, value: str) -> str:

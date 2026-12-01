@@ -152,3 +152,24 @@ def test_host_git_trace_does_not_receive_header(tmp_path, monkeypatch, var):
         w.ensure_mirror()
     assert "SECRETTOKEN" not in str(ei.value)
     assert not trace.exists() or b"SECRETTOKEN" not in trace.read_bytes()
+
+
+def test_network_ops_get_long_timeout_local_ops_short(tmp_path, monkeypatch):
+    import healcode.gitops.workspace as ws_mod
+
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw["timeout"]))
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(ws_mod.subprocess, "run", fake_run)
+    w = GitWorkspace(tmp_path / "ws", "https://github.com/o/r.git", "AUTHORIZATION: basic x")
+    w._git("-C", "m", "fetch", "origin", auth=True)
+    w._git("-C", "wt", "push", "origin", "x", auth=True)
+    w._git("-C", "wt", "status")
+    w._git("-C", "m", "worktree", "prune")
+    timeouts = {cmd[cmd.index("-C") + 2]: t for cmd, t in calls}
+    assert timeouts["fetch"] == timeouts["push"] == ws_mod._NETWORK_TIMEOUT >= 900
+    assert timeouts["status"] == timeouts["worktree"] == ws_mod._TIMEOUT == 120
+    assert ws_mod._LOCK_TIMEOUT > ws_mod._NETWORK_TIMEOUT

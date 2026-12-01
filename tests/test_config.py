@@ -62,3 +62,8 @@ def test_private_key_escaped_newlines_are_expanded():
 def test_private_key_with_real_newlines_is_untouched():
     pem = "-----BEGIN-----\nab" + "\\n" + "cd\n-----END-----"
     assert make(github_app_private_key=pem).github_app_private_key == pem
+
+
+@pytest.mark.parametrize("url", ["https://heal.example.com/", "https://heal.example.com//", "https://heal.example.com"])
+def test_public_base_url_trailing_slash_stripped(url):
+    assert make(public_base_url=url).public_base_url == "https://heal.example.com"

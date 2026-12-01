@@ -11,8 +11,10 @@ Safety: the repository's code is never executed (static syntax check only), only
 
 import asyncio
 import logging
+import re
 import secrets
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,12 +57,18 @@ from healcode.gitops.workspace import BaseBranchNotFound, GitError, GitWorkspace
 
 logger = logging.getLogger(__name__)
 
-LOCK_TTL_S = 1800
+# arq ``job_timeout`` (WorkerSettings uses this value). The project lock must outlive
+# a job that runs to its timeout, so its TTL is derived from it.
+JOB_TIMEOUT_S = 1800
+LOCK_TTL_S = JOB_TIMEOUT_S + 120
 PR_LABELS = ["healcode:unverified"]
 UNVERIFIED_LINE = "⚠️ Chưa được kiểm chứng bằng cách chạy code"
 NO_FRAMES_REASON = "no in-app frames found in repository"
 CANCELLED_REASON = "cancelled or timed out"
 DEFERRED_TOO_LONG_REASON = "project busy: deferred too long"
+WORKER_INTERRUPTED_REASON = "worker interrupted"
+_INTERRUPTIBLE_STATES = frozenset(ACTIVE_JOB_STATES - {JobState.QUEUED})
+_KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError)
 CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
 
@@ -146,8 +154,14 @@ class WorkerDeps:
     workspace_root: Path
 
 
+_BRANCH_UNSAFE_RE = re.compile(r"[^0-9A-Za-z_-]")
+
+
 def branch_name(external_id: str, job_id: UUID) -> str:
-    return f"healcode/err-{external_id[:16]}-{job_id.hex[:8]}"
+    # Generic external ids are 32 hex chars already; sanitize defensively anyway so a
+    # future source with odd ids can never yield an invalid ref name.
+    safe = _BRANCH_UNSAFE_RE.sub("-", external_id[:16]) or "x"
+    return f"healcode/err-{safe}-{job_id.hex[:8]}"
 
 
 async def run_fix_job(job_id: UUID, deps: WorkerDeps) -> JobState:
@@ -214,6 +228,57 @@ async def give_up_deferred_job(
         )
         await s.commit()
     logger.warning("job %s cancelled: %s", job_id, DEFERRED_TOO_LONG_REASON)
+    return True
+
+
+async def fail_interrupted_job(job_id: UUID, deps: WorkerDeps) -> bool:
+    """Fail a job left mid-pipeline by a worker that died (OOM, node loss, SIGKILL).
+
+    Called by the arq task on a re-run (``job_try > 1``): a previous try started the
+    pipeline and never reached a terminal state. Conditional updates only:
+    PREPARING..PUSHING -> FAILED, then its group fixing -> open. QUEUED jobs (e.g. a
+    re-run after a deferral) are left alone. On success the dead try's worktree is
+    removed best effort (local git ops only, no auth). The project lock it may have
+    held is not touched: it expires after ``LOCK_TTL_S``.
+    Returns True if the job was failed by this call.
+    """
+    async with deps.session_factory() as s:
+        job = await s.get(FixJob, job_id)
+        if job is None:
+            return False
+        group_id, project_id = job.group_id, job.project_id
+        res = await s.execute(
+            update(FixJob)
+            .where(FixJob.id == job_id, FixJob.state.in_(_INTERRUPTIBLE_STATES))
+            .values(
+                state=JobState.FAILED,
+                failure_reason=WORKER_INTERRUPTED_REASON,
+                finished_at=_now(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if res.rowcount != 1:
+            await s.rollback()
+            return False
+        await s.execute(
+            update(ErrorGroup)
+            .where(ErrorGroup.id == group_id, ErrorGroup.status == GroupStatus.fixing)
+            .values(status=GroupStatus.open)
+            .execution_options(synchronize_session=False)
+        )
+        await s.commit()
+        project = await s.get(Project, project_id)
+        repo = project.repo_full_name if project is not None else None
+    logger.warning("job %s failed: %s", job_id, WORKER_INTERRUPTED_REASON)
+    if repo is not None:
+        try:
+            ws = GitWorkspace(deps.workspace_root, deps.provider.clone_url(repo), None)
+            await asyncio.to_thread(ws.remove_worktree, job_id)
+        except Exception as exc:
+            logger.warning(
+                "job %s: failed to remove interrupted worktree: %s",
+                job_id, type(exc).__name__,
+            )
     return True
 
 
@@ -393,7 +458,16 @@ class _JobRun:
         except _Aborted:
             return await self._current_state()
         except Exception as exc:
-            logger.warning("job %s failed: %s", self.job_id, self._reason(exc))
+            if isinstance(exc, _KNOWN_ERRORS):
+                logger.warning("job %s failed: %s", self.job_id, self._reason(exc))
+            else:
+                # Log the traceback as redacted text (not exc_info) so nothing secret
+                # can slip into the log through exception args or frame details.
+                tb = "".join(traceback.format_exception(exc))
+                logger.error(
+                    "job %s failed with an unexpected error:\n%s",
+                    self.job_id, self._redact(tb),
+                )
             try:
                 return await self._finish(
                     JobState.FAILED, GroupStatus.open, failure_reason=self._reason(exc)
