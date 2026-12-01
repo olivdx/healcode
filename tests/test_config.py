@@ -52,3 +52,13 @@ def test_settings_parses_admin_logins_csv(monkeypatch):
     monkeypatch.setenv("ADMIN_GITHUB_LOGINS", "alice, bob")
     s = Settings(_env_file=None)
     assert s.admin_github_logins == ["alice", "bob"]
+
+
+def test_private_key_escaped_newlines_are_expanded():
+    s = make(github_app_private_key="-----BEGIN-----" + "\\n" + "abc" + "\\n" + "-----END-----")
+    assert s.github_app_private_key == "-----BEGIN-----\nabc\n-----END-----"
+
+
+def test_private_key_with_real_newlines_is_untouched():
+    pem = "-----BEGIN-----\nab" + "\\n" + "cd\n-----END-----"
+    assert make(github_app_private_key=pem).github_app_private_key == pem

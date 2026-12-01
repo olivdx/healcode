@@ -59,6 +59,31 @@ Claris follows a modern microservices architecture with the following core compo
 - **Credentials Manager**: Secure credential storage and management
 - **Build Trigger System**: Automated CI/CD pipeline integration
 
+## Chạy HealCode v2
+
+HealCode v2 nhận lỗi runtime qua HTTP, nhờ LLM đề xuất bản vá, rồi đẩy branch `healcode/*` và mở **draft PR** gắn nhãn `healcode:unverified` (code không bao giờ được chạy, chỉ kiểm tra cú pháp).
+
+1. **Tạo GitHub App** (Settings > Developer settings > GitHub Apps) với quyền: Contents *Read & write*, Pull requests *Read & write*, Issues *Read & write* (để gắn nhãn), Metadata *Read*. Tạo private key (file `.pem`), rồi **Install** App lên repo cần sửa; ghi lại App ID và Installation ID (số cuối trong URL trang cài đặt).
+2. **Tạo GitHub OAuth App** để đăng nhập dashboard. Callback URL: `<PUBLIC_BASE_URL>/auth/github/callback` (ví dụ `http://localhost:8000/auth/github/callback`).
+3. **Điền `.env`**: `cp .env.example .env` rồi sửa mọi giá trị (đặc biệt `JWT_SECRET`, `GITHUB_APP_*`, `GITHUB_OAUTH_*`, `ALLOWED_GITHUB_ORG`, `ADMIN_GITHUB_LOGINS`, `LLM_MODEL` + API key của provider). `GITHUB_APP_PRIVATE_KEY` là PEM: viết trên một dòng, thay xuống dòng bằng `\n`.
+4. **Chạy**: `docker compose up --build` (postgres, redis, migrate, api trên cổng 8000, worker).
+5. **Đăng nhập** bằng GitHub tại `http://localhost:8000/auth/github/login` (tài khoản phải thuộc `ALLOWED_GITHUB_ORG`; login nằm trong `ADMIN_GITHUB_LOGINS` sẽ là admin). Phiên được lưu trong cookie `hc_session`; copy giá trị đó làm `SESSION_TOKEN` (dùng dạng `Authorization: Bearer`) cho các lệnh bên dưới.
+6. **Tạo project** (admin):
+   ```bash
+   curl -X POST http://localhost:8000/projects \
+     -H "Authorization: Bearer $SESSION_TOKEN" -H "Content-Type: application/json" \
+     -d '{"name":"demo","repo_full_name":"acme/demo","github_installation_id":12345678,"base_branch":"main"}'
+   ```
+   Kết quả có `id`, `ingest_url` và `ingest_key` (chỉ hiện một lần).
+7. **Gửi thử một lỗi**:
+   ```bash
+   curl -X POST "$INGEST_URL" \
+     -H "Authorization: Bearer $INGEST_KEY" -H "Content-Type: application/json" \
+     -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},
+          "stacktrace":[{"filename":"app.py","lineno":2,"function":"total"}]}'
+   ```
+   Trả về `202` cùng `job_id`; theo dõi bằng `GET /jobs/<job_id>` cho tới khi `state` là `PR_OPENED`.
+
 ## Quick Start
 
 ### Prerequisites

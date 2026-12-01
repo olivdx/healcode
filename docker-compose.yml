@@ -1,64 +1,73 @@
-version: '3.8'
+# HealCode v2: API + arq worker + Postgres + Redis.
+# Config comes from .env (copy .env.example). Inside compose, DATABASE_URL and
+# REDIS_URL below override the .env values so they point at the compose services.
+x-healcode: &healcode
+  build:
+    context: .
+    dockerfile: docker/healcode.Dockerfile
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+asyncpg://healcode:${POSTGRES_PASSWORD:-healcode}@postgres:5432/healcode
+    REDIS_URL: redis://redis:6379
+    WORKSPACE_ROOT: /app/var/workspaces
 
 services:
-  # Redis service
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: healcode
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-healcode}
+      POSTGRES_DB: healcode
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U healcode -d healcode"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   redis:
     image: redis:7
-    container_name: claris-redis
-    ports:
-      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
 
-  indexer:
-    build:
-      context: .
-      dockerfile: docker/python.Dockerfile
+  migrate:
+    <<: *healcode
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
-  search-proxy:
-    build:
-      context: .
-      dockerfile: docker/python.Dockerfile
-    volumes:
-      - ./:/app
+  api:
+    <<: *healcode
+    command: ["uvicorn", "healcode.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "8000:8000"
-    command: search-proxy --port 8000 --zoekt-url http://zoekt:6070
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
-
-  ai-engine:
-    build:
-      context: .
-      dockerfile: docker/python.Dockerfile
-    volumes:
-      - ./example_repo:/repo
     depends_on:
-      search-proxy:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
-        condition: service_started
-    # quan trọng: chỉnh search-url + redis-url cho đúng
-    command: >
-      ai-engine 
-      --repo-path /repo 
-      --search-url http://search-proxy:8000 
-      --redis-url redis://redis:6379
-    restart: "no"
+        condition: service_healthy
+    restart: unless-stopped
 
-  pr-creator:
-    build:
-      context: .
-      dockerfile: docker/python.Dockerfile
+  worker:
+    <<: *healcode
+    command: ["arq", "healcode.worker.arq_app.WorkerSettings"]
     volumes:
-      - ./example_repo:/repo
+      - workspaces:/app/var/workspaces
     depends_on:
-      - ai-engine
-    command: >
-      pr-creator 
-      --repo-path /repo 
-      --branch-name ai-refactoring/none-comparison-fix 
-      --commit-message "Refactor: Replace == None with is None"
-    restart: "no"
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  workspaces:
