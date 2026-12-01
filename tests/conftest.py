@@ -115,3 +115,17 @@ class FakeGitProvider:
             )
         )
         return f"https://github.com/{repo_full_name}/pull/{len(self.prs)}"
+
+
+class FakeLLM:
+    """Returns canned responses in order and records the prompts it was given."""
+
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self.prompts: list[str] = []
+
+    async def complete(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        if len(self.prompts) > len(self._responses):
+            raise AssertionError("FakeLLM called more times than it has responses")
+        return self._responses[len(self.prompts) - 1]
