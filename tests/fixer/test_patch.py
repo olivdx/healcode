@@ -1,0 +1,169 @@
+import os
+
+import pytest
+
+from healcode.fixer.patch import Edit, PatchError, apply_edits
+
+
+def _w(root, rel, text):
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    return p
+
+
+def _apply(root, edits, max_files=5, max_diff_lines=100):
+    return apply_edits(root, edits, max_files, max_diff_lines)
+
+
+def test_apply_unique_match(tmp_path):
+    _w(tmp_path, "a.py", "x = 1\ny = 2\n")
+    changed = _apply(tmp_path, [Edit(path="a.py", search="x = 1", replace="x = 3")])
+    assert changed == ["a.py"]
+    assert (tmp_path / "a.py").read_text() == "x = 3\ny = 2\n"
+
+
+def test_search_not_found_raises(tmp_path):
+    _w(tmp_path, "a.py", "x = 1\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.py", search="zzz", replace="q")])
+
+
+def test_multiple_matches_raises(tmp_path):
+    _w(tmp_path, "a.py", "x = 1\nx = 1\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.py", search="x = 1", replace="x = 2")])
+
+
+def test_path_escape_raises(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _w(tmp_path, "outside.py", "a\n")
+    with pytest.raises(PatchError):
+        _apply(root, [Edit(path="../outside.py", search="a", replace="b")])
+    with pytest.raises(PatchError):
+        _apply(root, [Edit(path="/etc/passwd", search="a", replace="b")])
+
+
+def test_denied_path_raises(tmp_path):
+    _w(tmp_path, ".env", "A=1\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path=".env", search="A=1", replace="A=2")])
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path=".github/workflows/ci.yml", search="", replace="x")])
+
+
+def test_root_and_directory_rejected(tmp_path):
+    (tmp_path / "d").mkdir()
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="", search="", replace="x")])
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="d", search="", replace="x")])
+
+
+def test_too_many_files_raises(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    _w(tmp_path, "b.py", "b\n")
+    edits = [
+        Edit(path="a.py", search="a", replace="A"),
+        Edit(path="b.py", search="b", replace="B"),
+    ]
+    with pytest.raises(PatchError):
+        _apply(tmp_path, edits, max_files=1)
+    assert (tmp_path / "a.py").read_text() == "a\n"
+
+
+def test_same_file_counts_once(tmp_path):
+    _w(tmp_path, "a.py", "a\nb\n")
+    edits = [
+        Edit(path="a.py", search="a", replace="A"),
+        Edit(path="a.py", search="b", replace="B"),
+    ]
+    assert _apply(tmp_path, edits, max_files=1) == ["a.py"]
+    assert (tmp_path / "a.py").read_text() == "A\nB\n"
+
+
+def test_too_many_diff_lines_raises(tmp_path):
+    _w(tmp_path, "a.py", "a\nb\nc\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.py", search="a\nb\nc\n", replace="1\n2\n3\n")], max_diff_lines=5)
+    assert (tmp_path / "a.py").read_text() == "a\nb\nc\n"
+
+
+def test_diff_lines_within_limit(tmp_path):
+    _w(tmp_path, "a.py", "a\nb\n")
+    _apply(tmp_path, [Edit(path="a.py", search="a", replace="z")], max_diff_lines=2)
+
+
+def test_no_partial_write_on_error(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    _w(tmp_path, "b.py", "b\n")
+    edits = [
+        Edit(path="a.py", search="a", replace="A"),
+        Edit(path="b.py", search="nope", replace="B"),
+    ]
+    with pytest.raises(PatchError):
+        _apply(tmp_path, edits)
+    assert (tmp_path / "a.py").read_text() == "a\n"
+
+
+def test_preserves_crlf(tmp_path):
+    _w(tmp_path, "a.txt", "one\r\ntwo\r\nthree\r\n")
+    _apply(tmp_path, [Edit(path="a.txt", search="two", replace="TWO")])
+    assert (tmp_path / "a.txt").read_bytes() == b"one\r\nTWO\r\nthree\r\n"
+
+
+def test_create_new_file_with_empty_search(tmp_path):
+    changed = _apply(tmp_path, [Edit(path="pkg/sub/new.py", search="", replace="x = 1\n")])
+    assert changed == ["pkg/sub/new.py"]
+    assert (tmp_path / "pkg/sub/new.py").read_bytes() == b"x = 1\n"
+
+
+def test_create_existing_file_raises(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.py", search="", replace="x")])
+
+
+def test_noop_edit_raises(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.py", search="a", replace="a")])
+
+
+def test_nul_rejected(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.py", search="a", replace="b\x00")])
+
+
+def test_non_utf8_rejected(tmp_path):
+    (tmp_path / "a.bin").write_bytes(b"\xff\xfe a")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.bin", search="a", replace="b")])
+
+
+def test_missing_file_raises(tmp_path):
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="nope.py", search="a", replace="b")])
+
+
+def test_symlink_rejected(tmp_path):
+    _w(tmp_path, "real.py", "a\n")
+    try:
+        os.symlink(tmp_path / "real.py", tmp_path / "link.py")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="link.py", search="a", replace="b")])
+
+
+def test_sequential_edits_same_file(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    edits = [
+        Edit(path="a.py", search="a", replace="b"),
+        Edit(path="a.py", search="b", replace="c"),
+    ]
+    _apply(tmp_path, edits)
+    assert (tmp_path / "a.py").read_text() == "c\n"
