@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from healcode.api.errors_actions import router as errors_actions_router
 from healcode.api.jobs import router as jobs_router
 from healcode.api.projects import router as projects_router
 from healcode.auth.github_oauth import router as auth_router
@@ -81,4 +82,5 @@ def create_app(
     app.include_router(ingest_router)
     app.include_router(projects_router)
     app.include_router(jobs_router)
+    app.include_router(errors_actions_router)
     return app
