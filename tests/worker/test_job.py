@@ -459,3 +459,84 @@ async def test_redis_locker_release_without_acquire_is_noop():
     assert not await locker.acquire("k", 10)
     await locker.release("k")
     assert [c[0] for c in redis.calls] == ["set"]
+
+
+async def test_cancellation_mid_patching_fails_job_and_reraises(
+    session_factory, make_deps, fake_llm_cls
+):
+    import asyncio
+
+    job_id, group = await _seed(session_factory)
+    deps = make_deps([])
+    started = asyncio.Event()
+
+    class SlowLLM(fake_llm_cls):
+        async def complete(self, prompt):
+            started.set()
+            await asyncio.sleep(60)
+
+    deps.llm = SlowLLM([])
+    task = asyncio.create_task(run_fix_job(job_id, deps))
+    await asyncio.wait_for(started.wait(), 60)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    job, grp, _ = await _load(session_factory, job_id)
+    assert job.state == JobState.FAILED
+    assert job.failure_reason == "cancelled or timed out"
+    assert job.finished_at is not None
+    assert grp.status == GroupStatus.open
+    assert not _worktree(deps, job_id).exists()
+    assert await deps.locker.acquire(f"project:{group.project_id}", 60)
+
+
+async def test_latest_event_is_used(session_factory, make_deps):
+    from datetime import datetime, timedelta, timezone
+
+    job_id, group = await _seed(session_factory)
+    now = datetime.now(timezone.utc)
+    async with session_factory() as s:
+        events = ((now - timedelta(days=2), "old_func"), (now + timedelta(hours=1), "newest_func"))
+        for when, fn in events:
+            ev = ErrorEvent(
+                exception_type="ZeroDivisionError",
+                exception_value=fn,
+                frames=[Frame(filename="/srv/app/app.py", lineno=2, function=fn)],
+            )
+            s.add(
+                ErrorEventRow(
+                    group_id=group.id, normalized=ev.model_dump(mode="json"), received_at=when
+                )
+            )
+        await s.commit()
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert "app.py:2 in newest_func" in deps.llm.prompts[0]
+    assert "old_func" not in deps.llm.prompts[0]
+
+
+async def test_construction_failure_releases_lock(session_factory, make_deps, monkeypatch):
+    import healcode.worker.job as job_mod
+
+    job_id, group = await _seed(session_factory)
+    deps = make_deps([])
+
+    def boom(*a, **kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(job_mod, "_JobRun", boom)
+    with pytest.raises(RuntimeError):
+        await run_fix_job(job_id, deps)
+    assert await deps.locker.acquire(f"project:{group.project_id}", 60)
+
+
+async def test_redis_locker_refuses_reacquire_on_same_instance():
+    redis = _FakeRedis()
+    locker = RedisLocker(redis)
+    assert await locker.acquire("k", 10)
+    token = redis.calls[0][2]
+    # even if redis would accept (lock expired), this instance still holds a token
+    assert not await locker.acquire("k", 10)
+    assert len(redis.calls) == 1
+    await locker.release("k")
+    assert redis.calls[-1][-1] == token

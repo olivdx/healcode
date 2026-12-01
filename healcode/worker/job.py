@@ -58,6 +58,7 @@ LOCK_TTL_S = 1800
 PR_LABELS = ["healcode:unverified"]
 UNVERIFIED_LINE = "⚠️ Chưa được kiểm chứng bằng cách chạy code"
 NO_FRAMES_REASON = "no in-app frames found in repository"
+CANCELLED_REASON = "cancelled or timed out"
 _MAX_REASON = 500
 
 
@@ -98,13 +99,20 @@ end
 
 
 class RedisLocker:
-    """``SET key token NX EX ttl``; release deletes only if the token still matches."""
+    """``SET key token NX EX ttl``; release deletes only if the token still matches.
+
+    One token per key per instance: while this instance holds a key, a second
+    ``acquire`` on it returns False without touching Redis, so a stale holder can
+    never release a newer acquisition made through the same instance.
+    """
 
     def __init__(self, redis: Any) -> None:
         self._redis = redis
         self._tokens: dict[str, str] = {}
 
     async def acquire(self, key: str, ttl_s: int) -> bool:
+        if key in self._tokens:
+            return False
         token = secrets.token_hex(16)
         ok = await self._redis.set(key, token, nx=True, ex=ttl_s)
         if ok:
@@ -156,11 +164,13 @@ async def run_fix_job(job_id: UUID, deps: WorkerDeps) -> JobState:
     if not await deps.locker.acquire(lock_key, LOCK_TTL_S):
         logger.info("project %s is locked; deferring job %s", project.id, job_id)
         raise Deferred(lock_key)
-    run = _JobRun(job_id, project, group, deps)
+    run: _JobRun | None = None
     try:
+        run = _JobRun(job_id, project, group, deps)
         return await run.execute()
     finally:
-        await run.cleanup()
+        if run is not None:
+            await run.cleanup()
         try:
             await deps.locker.release(lock_key)
         except Exception:
@@ -332,15 +342,32 @@ class _JobRun:
         except _Aborted:
             return await self._current_state()
         except Exception as exc:
-            logger.warning(
-                "job %s failed: %s", self.job_id, self._reason(exc)
-            )
+            logger.warning("job %s failed: %s", self.job_id, self._reason(exc))
             try:
                 return await self._finish(
                     JobState.FAILED, GroupStatus.open, failure_reason=self._reason(exc)
                 )
             except _Aborted:
                 return await self._current_state()
+        except asyncio.CancelledError:
+            # arq job_timeout / shutdown: never leave the job active (it would block
+            # the group via the one-active-job index). Best effort, then re-raise.
+            logger.warning("job %s: cancelled or timed out", self.job_id)
+            await asyncio.shield(self._fail_cancelled())
+            raise
+
+    async def _fail_cancelled(self) -> None:
+        try:
+            await self._finish(
+                JobState.FAILED, GroupStatus.open, failure_reason=CANCELLED_REASON
+            )
+        except _Aborted:
+            pass
+        except Exception as exc:
+            logger.warning(
+                "job %s: could not mark cancelled job failed: %s",
+                self.job_id, self._reason(exc),
+            )
 
     async def cleanup(self) -> None:
         if self.workspace is None:
@@ -381,7 +408,9 @@ class _JobRun:
             return await self._finish(
                 JobState.NEEDS_HUMAN,
                 GroupStatus.open,
-                failure_reason=f"all attempts failed; last error: {result}"[:_MAX_REASON],
+                failure_reason=self._redact(
+                    f"all attempts failed; last error: {result}"
+                )[:_MAX_REASON],
             )
         proposal, attempts = result
 

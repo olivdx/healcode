@@ -256,3 +256,9 @@ def test_crlf_search_on_crlf_file_not_doubled(tmp_path):
     _w(tmp_path, "a.py", "a = 1\r\nb = 2\r\n")
     _apply(tmp_path, [Edit(path="a.py", search="a = 1\r\n", replace="a = 3\r\n")])
     assert (tmp_path / "a.py").read_bytes() == b"a = 3\r\nb = 2\r\n"
+
+
+def test_lf_search_on_mixed_line_endings_file(tmp_path):
+    _w(tmp_path, "a.py", "# header\r\ndef f():\n    return 1 / 0\n")
+    _apply(tmp_path, [Edit(path="a.py", search="    return 1 / 0\n", replace="    return 0\n")])
+    assert (tmp_path / "a.py").read_bytes() == b"# header\r\ndef f():\n    return 0\n"

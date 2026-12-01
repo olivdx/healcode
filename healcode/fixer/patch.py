@@ -133,11 +133,15 @@ def apply_edits(
             contents[rel] = edit.replace
         else:
             search, replace = edit.search, edit.replace
-            original = originals[rel]
-            if original is not None and "\r\n" in original:
-                # build_context strips \r, so LLM edits arrive with LF endings.
-                search, replace = _to_crlf(search), _to_crlf(replace)
             count = contents[rel].count(search)
+            original = originals[rel]
+            if count == 0 and original is not None and "\r\n" in original:
+                # build_context strips \r, so LLM edits arrive with LF endings. The
+                # literal search is tried first so mixed-ending files still match.
+                crlf_search = _to_crlf(search)
+                if crlf_search != search:
+                    search, replace = crlf_search, _to_crlf(replace)
+                    count = contents[rel].count(search)
             if count == 0:
                 raise PatchError(f"{rel}: search text not found")
             if count > 1:
