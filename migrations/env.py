@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from healcode.db.models import Base
 
-config = context.config
 target_metadata = Base.metadata
 
 

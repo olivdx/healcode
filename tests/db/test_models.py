@@ -1,5 +1,5 @@
-import asyncio
 import os
+from datetime import datetime, timedelta, timezone
 import uuid
 
 import pytest
@@ -7,7 +7,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 
 from healcode.db.models import (
@@ -107,3 +107,41 @@ def test_migration_matches_models(tmp_path, monkeypatch):
         diff = compare_metadata(ctx, Base.metadata)
     engine.dispose()
     assert diff == []
+
+
+async def _seed_job(session_factory, created_at):
+    async with session_factory() as s:
+        project = _project()
+        s.add(project)
+        await s.flush()
+        group = ErrorGroup(project_id=project.id, source="s", external_id="1", title="t")
+        s.add(group)
+        await s.flush()
+        job = FixJob(group_id=group.id, project_id=project.id, created_at=created_at)
+        s.add(job)
+        await s.commit()
+        return job.id
+
+
+async def test_datetime_roundtrip_is_tz_aware(session_factory):
+    job_id = await _seed_job(session_factory, datetime.now(timezone.utc))
+    async with session_factory() as fresh:
+        job = await fresh.get(FixJob, job_id)
+        assert job.created_at.tzinfo is not None
+        assert job.created_at.utcoffset() == timedelta(0)
+
+
+async def test_sql_side_datetime_comparison(session_factory):
+    now = datetime.now(timezone.utc)
+    await _seed_job(session_factory, now - timedelta(hours=1))
+    await _seed_job(session_factory, now - timedelta(hours=48))
+    async with session_factory() as s:
+        rows = (
+            await s.scalars(select(FixJob).where(FixJob.created_at >= now - timedelta(hours=24)))
+        ).all()
+    assert len(rows) == 1
+
+
+async def test_naive_datetime_rejected(session_factory):
+    with pytest.raises(Exception, match="naive datetime"):
+        await _seed_job(session_factory, datetime.now())

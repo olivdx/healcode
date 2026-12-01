@@ -5,10 +5,10 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     DateTime,
     Enum,
     ForeignKey,
-    BigInteger,
     Integer,
     String,
     Text,
@@ -16,6 +16,7 @@ from sqlalchemy import (
     Uuid,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 GUARDRAIL_DEFAULTS: dict[str, int] = {
     "max_jobs_per_day": 10,
@@ -79,6 +80,25 @@ def _enum(enum_cls: type[enum.Enum]) -> Enum:
     )
 
 
+class UtcDateTime(TypeDecorator):
+    """Timezone-aware UTC datetime that behaves the same on SQLite and Postgres."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime not allowed; use timezone-aware values")
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -90,7 +110,7 @@ class User(Base):
     github_user_id: Mapped[int] = mapped_column(BigInteger, unique=True)
     login: Mapped[str] = mapped_column(String(255))
     role: Mapped[Role] = mapped_column(_enum(Role), default=Role.member)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
 
 
 class Project(Base):
@@ -105,7 +125,7 @@ class Project(Base):
     path_mappings: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     guardrails: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     ingest_key_hash: Mapped[str] = mapped_column(String(255))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
 
     def guardrail(self, name: str) -> int:
         default = GUARDRAIL_DEFAULTS[name]  # KeyError for unknown names
@@ -123,7 +143,7 @@ class ErrorGroup(Base):
     title: Mapped[str] = mapped_column(Text)
     status: Mapped[GroupStatus] = mapped_column(_enum(GroupStatus), default=GroupStatus.open)
     event_count: Mapped[int] = mapped_column(Integer, default=0)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_seen: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
 
 
 class ErrorEvent(Base):
@@ -133,7 +153,7 @@ class ErrorEvent(Base):
     group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("error_groups.id"), index=True)
     release: Mapped[str | None] = mapped_column(String(255), nullable=True)
     normalized: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    received_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
 
 
 class FixJob(Base):
@@ -148,8 +168,8 @@ class FixJob(Base):
     pr_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class JobAttempt(Base):
