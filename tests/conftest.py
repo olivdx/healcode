@@ -73,3 +73,45 @@ def remote_repo_path(tmp_path):
 def remote_repo(remote_repo_path) -> str:
     """file:// URL of the seeded bare repo (see `remote_repo_path` for its Path)."""
     return remote_repo_path.as_uri()
+
+
+class FakeGitProvider:
+    """In-memory GitProvider: clones from a local URL, records opened PRs."""
+
+    def __init__(self, clone_url: str, fail_open_pr: bool = False) -> None:
+        self._clone_url = clone_url
+        self.fail_open_pr = fail_open_pr
+        self.prs: list[dict] = []
+
+    async def installation_auth_header(self, installation_id: int) -> str:
+        return "Authorization: Basic ZmFrZQ=="
+
+    def clone_url(self, repo_full_name: str) -> str:
+        return self._clone_url
+
+    async def open_pull_request(
+        self,
+        installation_id: int,
+        repo_full_name: str,
+        head: str,
+        base: str,
+        title: str,
+        body: str,
+        labels: list[str],
+    ) -> str:
+        if self.fail_open_pr:
+            from healcode.gitops.provider import ProviderError
+
+            raise ProviderError(500, "fake open_pull_request failure")
+        self.prs.append(
+            dict(
+                installation_id=installation_id,
+                repo_full_name=repo_full_name,
+                head=head,
+                base=base,
+                title=title,
+                body=body,
+                labels=labels,
+            )
+        )
+        return f"https://github.com/{repo_full_name}/pull/{len(self.prs)}"
