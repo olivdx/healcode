@@ -1,5 +1,6 @@
 import difflib
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -18,6 +19,16 @@ class Edit(BaseModel):
     path: str
     search: str
     replace: str
+
+
+def _default_file_mode() -> int:
+    # Read once at import time (os.umask can only be read by setting it).
+    old = os.umask(0o022)
+    os.umask(old)
+    return 0o666 & ~old
+
+
+_NEW_FILE_MODE = _default_file_mode()
 
 
 def _read_text(target: Path, rel: str) -> str:
@@ -45,6 +56,11 @@ def _write_atomic(target: Path, new: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(new)
+        try:
+            mode = stat.S_IMODE(os.stat(target).st_mode)
+        except FileNotFoundError:
+            mode = _NEW_FILE_MODE
+        os.chmod(tmp, mode)
         os.replace(tmp, target)
     except BaseException:
         try:

@@ -212,10 +212,26 @@ def test_new_path_prefix_conflict_raises_no_write(tmp_path):
 
 
 def test_dotdot_through_symlink_rejected(tmp_path):
-    _w(tmp_path, "real/a.py", "a\n")
+    _w(tmp_path, "real.py", "a\n")
     try:
-        os.symlink(tmp_path / "real", tmp_path / "ln", target_is_directory=True)
+        os.symlink(tmp_path / "real.py", tmp_path / "link.py")
     except (OSError, NotImplementedError):
         pytest.skip("symlinks unavailable")
     with pytest.raises(PatchError):
-        _apply(tmp_path, [Edit(path="ln/a.py", search="a", replace="b")])
+        _apply(tmp_path, [Edit(path="nonexist/../link.py", search="a", replace="b")])
+    assert (tmp_path / "real.py").read_text() == "a\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+def test_existing_mode_preserved(tmp_path):
+    p = _w(tmp_path, "run.sh", "echo a\n")
+    p.chmod(0o755)
+    _apply(tmp_path, [Edit(path="run.sh", search="a", replace="b")])
+    assert (p.stat().st_mode & 0o777) == 0o755
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
+def test_new_file_not_0600(tmp_path):
+    _apply(tmp_path, [Edit(path="n.py", search="", replace="x\n")])
+    mode = (tmp_path / "n.py").stat().st_mode & 0o777
+    assert mode != 0o600 and mode & 0o044
