@@ -4,14 +4,16 @@ import logging
 
 from uuid import UUID
 
+import re
+
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from healcode.api.errors_actions import GroupActionConflict, GroupNotFound, set_group_status
-from healcode.api.jobs import FixConflict, manual_fix_group
+from healcode.api.jobs import CancelConflict, FixConflict, cancel_queued_job, manual_fix_group
 from healcode.api.projects import (
     REPO_RE,
     ProjectCreate,
@@ -24,16 +26,20 @@ from healcode.api.projects import (
 from healcode.auth.deps import SESSION_COOKIE
 from healcode.auth.github_oauth import _app_config_or_503, _secure
 from healcode.db.models import (
+    ACTIVE_JOB_STATES,
     GUARDRAIL_DEFAULTS,
     ErrorGroup,
     FixJob,
     GitHubInstallation,
     GroupStatus,
+    JobAttempt,
+    JobState,
     Project,
     User,
 )
 from healcode.db.session import get_session
 from healcode.github_app.config import AppConfigError
+from healcode.github_app.routes import SyncError, sync_installation_rows
 from healcode.gitops.provider import ProviderError
 from healcode.ingest.service import EnqueueError
 from healcode.web.csrf import verify_csrf
@@ -50,6 +56,7 @@ ERRORS_PAGE_SIZE = 50
 JOBS_LIMIT = 20
 ROW_ACTIONS = ("fix", "ignore", "reopen")
 NO_STORE = {"Cache-Control": "no-store"}
+SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,99}$")
 
 
 @router.get("/login", response_model=None)
@@ -508,3 +515,143 @@ async def error_action(
     return await render(
         request, "partials/error_row.html", g=group, project_id=project_id, message=message
     )
+
+
+async def _job_or_404(session: AsyncSession, job_id: UUID) -> FixJob:
+    job = (
+        await session.execute(
+            select(FixJob).where(FixJob.id == job_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if job is None:
+        raise UiError(404, "Không tìm thấy job.")
+    return job
+
+
+def _status_ctx(job: FixJob) -> dict[str, object]:
+    active = job.state in ACTIVE_JOB_STATES
+    return {
+        "job": job,
+        "active": active,
+        "can_cancel": job.state == JobState.QUEUED,
+        "can_retry": not active,
+    }
+
+
+def _is_htmx(request: Request) -> bool:
+    return request.headers.get("HX-Request") == "true"
+
+
+def _job_redirect(request: Request, job_id: UUID) -> Response:
+    location = f"/app/jobs/{job_id}"
+    if _is_htmx(request):
+        return Response(status_code=200, headers={"HX-Redirect": location})
+    return RedirectResponse(location, status_code=303)
+
+
+@router.get("/jobs/{job_id}", response_class=HTMLResponse)
+async def job_detail(
+    request: Request,
+    job_id: UUID,
+    user: User = Depends(ui_user),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    job = await _job_or_404(session, job_id)
+    attempts = (
+        (
+            await session.execute(
+                select(JobAttempt).where(JobAttempt.job_id == job_id).order_by(JobAttempt.n)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await render(
+        request, "job_detail.html", user=user, attempts=attempts, **_status_ctx(job)
+    )
+
+
+@router.get("/jobs/{job_id}/status", response_class=HTMLResponse)
+async def job_status(
+    request: Request,
+    job_id: UUID,
+    _: User = Depends(ui_user),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    job = await _job_or_404(session, job_id)
+    return await render(request, "partials/job_status.html", **_status_ctx(job))
+
+
+@router.post("/jobs/{job_id}/retry", dependencies=[Depends(verify_csrf)])
+async def retry_job(
+    request: Request,
+    job_id: UUID,
+    _: User = Depends(ui_user),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    job = await _job_or_404(session, job_id)
+    group = await _fresh_group(session, job.project_id, job.group_id)
+    try:
+        new_job = await manual_fix_group(request.app.state.enqueue, session, group)
+    except FixConflict as exc:
+        raise UiError(409, exc.detail) from None
+    except EnqueueError:
+        logger.warning("enqueue failed for retry", exc_info=True)
+        raise UiError(503, ENQUEUE_ERROR) from None
+    return _job_redirect(request, new_job.id)
+
+
+@router.post("/jobs/{job_id}/cancel", dependencies=[Depends(verify_csrf)])
+async def cancel_job(
+    request: Request,
+    job_id: UUID,
+    _: User = Depends(ui_user),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    job = await _job_or_404(session, job_id)
+    try:
+        await cancel_queued_job(session, job)
+    except CancelConflict as exc:
+        raise UiError(409, str(exc)) from None
+    return _job_redirect(request, job_id)
+
+
+@router.get("/github", response_class=HTMLResponse)
+async def github_page(
+    request: Request,
+    user: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    try:
+        cfg = await request.app.state.github.ensure_config()
+    except (ProviderError, AppConfigError):
+        cfg = None
+    install_url = (
+        f"https://github.com/apps/{cfg.slug}/installations/new"
+        if cfg is not None and cfg.slug and SLUG_RE.match(cfg.slug)
+        else None
+    )
+    rows = (
+        await session.execute(select(GitHubInstallation).order_by(GitHubInstallation.id))
+    ).scalars()
+    return await render(
+        request,
+        "github.html",
+        user=user,
+        cfg=cfg,
+        install_url=install_url,
+        installations=list(rows),
+    )
+
+
+@router.post("/github/sync", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)])
+async def github_sync(
+    request: Request,
+    _: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    try:
+        installations = await sync_installation_rows(request.app.state.github, session)
+    except SyncError:
+        raise UiError(502, PROVIDER_ERROR) from None
+    return await render(request, "partials/installations_table.html", installations=installations)

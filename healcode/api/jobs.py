@@ -172,6 +172,30 @@ async def retry_job(
     return await _manual_fix(request, session, group)
 
 
+class CancelConflict(Exception):
+    """Only queued jobs can be cancelled."""
+
+
+async def cancel_queued_job(session: AsyncSession, job: FixJob) -> None:
+    """Cancel a QUEUED job. Raises CancelConflict (after rollback) if a worker moved it on."""
+    await _before_cancel_update()
+    # Conditional update: a worker that already moved the job on must win.
+    result = await session.execute(
+        update(FixJob)
+        .where(FixJob.id == job.id, FixJob.state == JobState.QUEUED)
+        .values(state=JobState.CANCELLED, finished_at=datetime.now(timezone.utc))
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount == 0:
+        await session.rollback()
+        raise CancelConflict("only queued jobs can be cancelled")
+    group = await session.get(ErrorGroup, job.group_id)
+    if group is not None and group.status == GroupStatus.fixing:
+        group.status = GroupStatus.open
+    await session.commit()
+    await session.refresh(job)
+
+
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(
     job_id: UUID,
@@ -179,20 +203,8 @@ async def cancel_job(
     session: AsyncSession = Depends(get_session),
 ):
     job = await _get_job_or_404(session, job_id)
-    await _before_cancel_update()
-    # Conditional update: a worker that already moved the job on must win.
-    result = await session.execute(
-        update(FixJob)
-        .where(FixJob.id == job_id, FixJob.state == JobState.QUEUED)
-        .values(state=JobState.CANCELLED, finished_at=datetime.now(timezone.utc))
-        .execution_options(synchronize_session=False)
-    )
-    if result.rowcount == 0:
-        await session.rollback()
-        raise HTTPException(status_code=409, detail="only queued jobs can be cancelled")
-    group = await session.get(ErrorGroup, job.group_id)
-    if group is not None and group.status == GroupStatus.fixing:
-        group.status = GroupStatus.open
-    await session.commit()
-    await session.refresh(job)
+    try:
+        await cancel_queued_job(session, job)
+    except CancelConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     return job_json(job)

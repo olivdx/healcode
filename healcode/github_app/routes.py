@@ -253,14 +253,21 @@ async def list_installations(
     return [_installation_json(r) for r in rows]
 
 
-@router.post("/github/installations/sync")
-async def sync_installations(
-    request: Request,
-    _: User = Depends(require_admin),
-    session: AsyncSession = Depends(get_session),
-) -> list[dict]:
+class SyncError(Exception):
+    """Syncing installations from GitHub failed."""
+
+
+async def _list_installation_rows(session: AsyncSession) -> list[dict]:
+    rows = (
+        await session.execute(select(GitHubInstallation).order_by(GitHubInstallation.id))
+    ).scalars()
+    return [_installation_json(r) for r in rows]
+
+
+async def sync_installation_rows(github, session: AsyncSession) -> list[dict]:
+    """Upsert installations from GitHub, marking unseen ones suspended. Raises SyncError."""
     try:
-        remote = await request.app.state.github.list_installations()
+        remote = await github.list_installations()
         seen: set[int] = set()
         for info in remote:
             installation_id = int(info["id"])
@@ -268,12 +275,24 @@ async def sync_installations(
             seen.add(installation_id)
     except (ProviderError, KeyError, TypeError, ValueError):
         await session.rollback()
-        raise HTTPException(status_code=502, detail="github request failed") from None
+        raise SyncError from None
     for row in (await session.execute(select(GitHubInstallation))).scalars():
         if row.id not in seen:
             row.suspended = True
     await session.commit()
-    return await list_installations(_, session)
+    return await _list_installation_rows(session)
+
+
+@router.post("/github/installations/sync")
+async def sync_installations(
+    request: Request,
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_session),
+) -> list[dict]:
+    try:
+        return await sync_installation_rows(request.app.state.github, session)
+    except SyncError:
+        raise HTTPException(status_code=502, detail="github request failed") from None
 
 
 async def _github_call(coro) -> object:

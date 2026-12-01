@@ -94,6 +94,10 @@ def create_app(
 
     @app.exception_handler(UiError)
     async def ui_error_handler(request: Request, exc: UiError) -> Response:
+        path = request.url.path
+        if request.headers.get("HX-Request") == "true" and (path == "/app" or path.startswith("/app/")):
+            # HTMX swaps only 2xx: answer with an inline alert so the click gives feedback.
+            return await render(request, "partials/inline_error.html", message=exc.message)
         return await render(request, "error.html", status_code=exc.status_code, message=exc.message)
 
     @app.exception_handler(AppConfigError)
