@@ -7,22 +7,9 @@ from healcode.auth.deps import SESSION_COOKIE
 from healcode.auth.tokens import InvalidSession, decode_session_token
 from healcode.db.models import Role, User
 from healcode.db.session import get_session
+from healcode.web.errors import LOGIN_PATH, UiError, UiRedirect
 
-LOGIN_PATH = "/app/login"
-
-
-class UiRedirect(Exception):
-    def __init__(self, location: str = LOGIN_PATH) -> None:
-        self.location = location
-
-
-class UiError(Exception):
-    """Raised from UI dependencies/routes to render error.html with a status code."""
-
-    def __init__(self, status_code: int, message: str) -> None:
-        self.status_code = status_code
-        self.message = message
-
+__all__ = ["LOGIN_PATH", "UiError", "UiRedirect", "ui_admin", "ui_user"]
 
 async def ui_user(request: Request, session: AsyncSession = Depends(get_session)) -> User:
     token = request.cookies.get(SESSION_COOKIE)

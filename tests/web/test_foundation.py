@@ -2,7 +2,7 @@ from fastapi.routing import APIRoute
 
 from healcode.web.csrf import csrf_token_for, verify_csrf
 
-CSP = "default-src 'self'"
+CSP = "default-src 'self'; frame-ancestors 'none'"
 NEW = {
     "name": "n",
     "repo_full_name": "acme/app",
@@ -57,10 +57,15 @@ async def test_csp_header_on_ui(ctx):
     assert "content-security-policy" not in (await ctx.client.get("/health")).headers
 
 
-async def test_unconfigured_login_is_503_html_with_csp(ctx):
-    ctx.settings.github_oauth_client_id = ""
+async def test_unconfigured_login_is_503_html_with_csp(ctx, session_factory):
+    # No stored app config and no env credentials -> unconfigured.
+    ctx.app.state.settings.github_oauth_client_id = None
+    ctx.app.state.settings.github_oauth_client_secret = None
+    ctx.app.state.settings.github_app_id = None
+    ctx.app.state.settings.github_app_private_key = None
+    ctx.app.state.github.invalidate()
     r = await ctx.client.get("/app/login")
-    assert r.status_code in (200, 503)
+    assert r.status_code == 503
     assert r.headers["content-security-policy"] == CSP
 
 
@@ -174,3 +179,38 @@ async def test_hx_headers_is_valid_json(ctx):
     m = re.search(r'<body hx-headers="([^"]*)"', r.text)
     assert m
     assert json.loads(html.unescape(m.group(1))) == {"X-CSRF-Token": ctx.admin_csrf}
+
+
+async def test_cookie_with_junk_bearer_still_requires_csrf(ctx):
+    _login(ctx)
+    r = await ctx.client.post("/projects", json=NEW, headers={"Authorization": "Bearer junk"})
+    assert r.status_code == 403
+    r = await ctx.client.post(
+        "/projects",
+        json=NEW,
+        headers={"Authorization": "Bearer junk", "X-CSRF-Token": ctx.admin_csrf},
+    )
+    assert r.status_code == 201
+
+
+async def test_setup_prefix_not_overbroad(ctx):
+    _login(ctx)
+    r = await ctx.client.post("/setupx", json={})
+    assert r.status_code == 403  # csrf middleware, not a 404 from the router
+
+
+async def test_error_page_shows_nav_for_logged_in_user(ctx):
+    _login(ctx, ctx.member_session)
+    r = await ctx.client.post("/app/logout")
+    assert r.status_code == 403
+    assert "text/html" in r.headers["content-type"]
+    assert r.headers["content-security-policy"] == CSP
+    assert "Đăng xuất" in r.text
+
+
+async def test_ui_post_with_invalid_session_redirects_to_login(ctx):
+    r = await ctx.client.post("/app/logout", data={"csrf_token": "x"})
+    assert r.status_code == 303 and r.headers["location"] == "/app/login"
+    _login(ctx, "garbage")
+    r = await ctx.client.post("/app/logout", data={"csrf_token": "x"})
+    assert r.status_code == 303 and r.headers["location"] == "/app/login"

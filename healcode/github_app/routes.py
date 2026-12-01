@@ -83,10 +83,10 @@ async def setup_page(request: Request, session: AsyncSession = Depends(get_sessi
     await _require_setup_open(request, session)
     settings = _settings(request)
     if not _has_setup_cookie(request):
-        return render(request, "setup.html")
+        return await render(request, "setup.html")
     state = secrets.token_urlsafe(32)
     org = settings.allowed_github_org
-    response = render(
+    response = await render(
         request,
         "setup.html",
         org=org,
@@ -228,7 +228,7 @@ async def github_installed(
     await _upsert_installation(session, installation_id, info)
     await session.commit()
     if in_setup:
-        response = render(request, "setup_done.html", account_login=login)
+        response = await render(request, "setup_done.html", account_login=login)
         response.delete_cookie(SETUP_COOKIE)
         return response
     return RedirectResponse("/app/github", status_code=303)

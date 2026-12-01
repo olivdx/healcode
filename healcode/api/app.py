@@ -83,7 +83,7 @@ def create_app(
         if response.headers.get("content-type", "").startswith("text/html"):
             # form-action is not covered by default-src; the setup manifest form must be
             # able to POST to github.com.
-            response.headers["Content-Security-Policy"] = "default-src 'self'"
+            response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Referrer-Policy"] = "same-origin"
         return response
@@ -94,12 +94,12 @@ def create_app(
 
     @app.exception_handler(UiError)
     async def ui_error_handler(request: Request, exc: UiError) -> Response:
-        return render(request, "error.html", status_code=exc.status_code, message=exc.message)
+        return await render(request, "error.html", status_code=exc.status_code, message=exc.message)
 
     @app.exception_handler(AppConfigError)
     async def app_config_error_handler(request: Request, _: AppConfigError) -> Response:
         if request.url.path == "/app" or request.url.path.startswith("/app/"):
-            return render(
+            return await render(
                 request,
                 "error.html",
                 status_code=503,

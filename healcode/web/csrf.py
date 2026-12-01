@@ -1,7 +1,8 @@
 """CSRF protection for cookie-authenticated requests.
 
-The token is ``hmac_sha256(jwt_secret, "csrf:" + session_token)`` (hex). Requests that
-authenticate with a Bearer header are exempt: browsers never attach those on their own.
+The token is ``hmac_sha256(jwt_secret, "csrf:" + session_token)`` (hex). Requests without the
+session cookie (pure Bearer clients) are exempt; if the cookie is present the token is required
+regardless of any Authorization header, because the cookie wins in `current_user`.
 """
 
 import hashlib
@@ -9,19 +10,21 @@ import hmac
 import json
 from http.cookies import CookieError, SimpleCookie
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from healcode.auth.deps import SESSION_COOKIE
+from healcode.auth.tokens import InvalidSession, decode_session_token
 from healcode.config import Settings
+from healcode.web.errors import UiError, UiRedirect
 
 CSRF_HEADER = "X-CSRF-Token"
 CSRF_FIELD = "csrf_token"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # /app/* is enforced per-route by `verify_csrf` (it can read form fields); ingest uses its
 # own key; the OAuth callback and /setup carry their own state tokens.
-EXEMPT_PREFIXES = ("/app/", "/ingest/", "/setup")
-EXEMPT_PATHS = ("/app", "/auth/github/callback")
+EXEMPT_PREFIXES = ("/app/", "/ingest/", "/setup/")
+EXEMPT_PATHS = ("/app", "/setup", "/auth/github/callback")
 
 
 def csrf_token_for(session_token: str, settings: Settings) -> str:
@@ -42,12 +45,18 @@ async def verify_csrf(request: Request) -> None:
     settings: Settings = request.app.state.settings
     session_token = request.cookies.get(SESSION_COOKIE)
     supplied = request.headers.get(CSRF_HEADER)
+    if session_token is None:
+        raise UiRedirect()
+    try:
+        decode_session_token(session_token, settings)
+    except InvalidSession:
+        raise UiRedirect() from None
     if not supplied:
         form = await request.form()
         value = form.get(CSRF_FIELD)
         supplied = value if isinstance(value, str) else None
     if not _matches(supplied, session_token, settings):
-        raise HTTPException(status_code=403, detail="invalid csrf token")
+        raise UiError(403, "Phiên làm việc không hợp lệ (CSRF). Hãy tải lại trang và thử lại.")
 
 
 def _is_exempt(path: str) -> bool:
@@ -74,9 +83,8 @@ class CookieApiCsrfMiddleware:
             await self.app(scope, receive, send)
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        scheme, _, _ = headers.get("authorization", "").partition(" ")
         session_token = _parse_cookies(headers.get("cookie", "")).get(SESSION_COOKIE)
-        if scheme.lower() == "bearer" or session_token is None:
+        if session_token is None:  # pure Bearer / unauthenticated: nothing for a browser to ride
             await self.app(scope, receive, send)
             return
         settings: Settings = scope["app"].state.settings

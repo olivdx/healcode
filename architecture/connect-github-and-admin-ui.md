@@ -122,5 +122,5 @@ sequenceDiagram
 | Giả mạo `installation_id` ở `/github/installed` | Xác minh bằng app JWT (`GET /app/installations/{id}`); chỉ chấp nhận khi có phiên admin hoặc cookie `hc_setup` hợp lệ |
 | Lộ secret của app | Mã hoá trong DB; không bao giờ render ra UI hay log |
 | CSRF trên form UI | Token CSRF (HMAC của session bằng `JWT_SECRET`) trong mọi form và header HTMX. JSON API **xác thực bằng cookie** cũng phải gửi `X-CSRF-Token`; xác thực bằng Bearer thì không cần. Cookie giữ `SameSite=Lax`. |
-| XSS từ nội dung lỗi, diff, tiêu đề do người ngoài kiểm soát | Jinja autoescape; không dùng `|safe` với dữ liệu người dùng; header `Content-Security-Policy: default-src 'self'` |
+| XSS từ nội dung lỗi, diff, tiêu đề do người ngoài kiểm soát | Jinja autoescape; không dùng `|safe` với dữ liệu người dùng; header `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` |
 | Chọn repo không thuộc installation | Server kiểm tra lại khi tạo project |

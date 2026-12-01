@@ -20,7 +20,7 @@
 - Quyền trong manifest, giữ nguyên văn: `contents: write`, `pull_requests: write`, `issues: write`, `metadata: read`, `members: read`. Webhook `active: false`. App `public: false`.
 - Secret (client secret, private key, webhook secret) không bao giờ xuất hiện trong HTML, log, JSON response hay exception message.
 - UI nằm dưới `/app`. `/` redirect về `/app`. Truy cập UI khi chưa đăng nhập thì redirect `/app/login`.
-- Jinja autoescape bật. Cấm `|safe` trên dữ liệu không do HealCode sinh. Mọi response UI có header `Content-Security-Policy: default-src 'self'`; HTMX phải chạy được dưới CSP này (`htmx.config.includeIndicatorStyles = false` qua `<meta name="htmx-config">`, không dùng inline script hay style).
+- Jinja autoescape bật. Cấm `|safe` trên dữ liệu không do HealCode sinh. Mọi response UI có header `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`; HTMX phải chạy được dưới CSP này (`htmx.config.includeIndicatorStyles = false` qua `<meta name="htmx-config">`, không dùng inline script hay style).
 - CSRF: mọi request không phải GET mà xác thực bằng cookie (cả UI lẫn JSON API) phải có token khớp, gửi qua form field `csrf_token` hoặc header `X-CSRF-Token`. Request xác thực bằng Bearer thì miễn. Token là `hmac_sha256(jwt_secret, "csrf:" + session_token)` dạng hex.
 - Static assets vendored, ghim đúng phiên bản: `htmx.org@2.0.4` (`htmx.min.js`) và `@picocss/pico@2.0.6` (`pico.min.css`).
 - Không dùng `print`. Tất cả commit kết thúc bằng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.

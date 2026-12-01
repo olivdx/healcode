@@ -18,7 +18,7 @@ async def login_page(request: Request) -> HTMLResponse:
     cfg = await _app_config_or_503(request)
     if isinstance(cfg, HTMLResponse):
         return cfg
-    return render(request, "login.html")
+    return await render(request, "login.html")
 
 
 @router.post("/logout", dependencies=[Depends(verify_csrf)])
@@ -36,4 +36,4 @@ async def logout(request: Request) -> RedirectResponse:
 @router.get("", response_class=HTMLResponse)
 async def dashboard(request: Request, user: User = Depends(ui_user)) -> HTMLResponse:
     # Placeholder: replaced by the project dashboard in Task 7.
-    return render(request, "dashboard.html", user=user)
+    return await render(request, "dashboard.html", user=user)

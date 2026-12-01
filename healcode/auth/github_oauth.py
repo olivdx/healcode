@@ -49,9 +49,9 @@ async def _app_config_or_503(request: Request) -> AppConfig | HTMLResponse:
         cfg = await current_app_config(request)
     except AppConfigError:
         logger.warning("github app config unusable")
-        return render(request, "auth_unconfigured.html", status_code=503, broken=True)
+        return await render(request, "auth_unconfigured.html", status_code=503, broken=True)
     if cfg is None:
-        return render(request, "auth_unconfigured.html", status_code=503, broken=False)
+        return await render(request, "auth_unconfigured.html", status_code=503, broken=False)
     return cfg
 
 
