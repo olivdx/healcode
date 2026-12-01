@@ -38,6 +38,7 @@ async def ctx(session_factory, settings):
         c.admin_session = issue_session_token(admin.id, settings)
         c.member_session = issue_session_token(member.id, settings)
     c.admin_csrf = csrf_token_for(c.admin_session, settings)
+    c.member_csrf = csrf_token_for(c.member_session, settings)
     c.cookie = SESSION_COOKIE
     c.app = app
     transport = httpx.ASGITransport(app=app)

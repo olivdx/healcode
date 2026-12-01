@@ -10,7 +10,7 @@
 <form method="post" action="/app/projects">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label>Installation
-    <select name="installation_id" hx-get="/app/partials/repos" hx-target="#repo-field" hx-trigger="change" hx-include="this">
+    <select name="installation_id" hx-get="/app/partials/repos" hx-target="#repo-field" hx-trigger="load, change" hx-include="this">
       <option value="">-- chọn --</option>
       {% for i in installations %}
       <option value="{{ i.id }}"{% if form.installation_id == i.id|string %} selected{% endif %}>{{ i.account_login }} ({{ i.id }})</option>

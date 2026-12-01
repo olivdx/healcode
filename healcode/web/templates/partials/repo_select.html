@@ -1,4 +1,6 @@
-{% if error %}
+{% if empty %}
+<p>Chọn installation để tải danh sách repo.</p>
+{% elif error %}
 <p role="alert">{{ error }}</p>
 {% else %}
 <label>Repo

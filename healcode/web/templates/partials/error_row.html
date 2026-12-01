@@ -1,0 +1,15 @@
+<tr id="group-{{ g.id }}">
+  <td>{{ g.title }}{% if message %}<br><small role="alert">{{ message }}</small>{% endif %}</td>
+  <td>{{ g.status.value }}</td>
+  <td>{{ g.event_count }}</td>
+  <td>{{ g.last_seen.strftime("%Y-%m-%d %H:%M") }}</td>
+  <td>
+    {% set base = "/app/projects/" ~ project_id ~ "/errors/" ~ g.id %}
+    {% if g.status.value == "open" %}
+    <button type="button" hx-post="{{ base }}/fix" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Sửa ngay</button>
+    <button type="button" class="secondary" hx-post="{{ base }}/ignore" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Bỏ qua</button>
+    {% elif g.status.value in ("ignored", "pr_open", "branch_pushed") %}
+    <button type="button" class="secondary" hx-post="{{ base }}/reopen" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Mở lại</button>
+    {% endif %}
+  </td>
+</tr>

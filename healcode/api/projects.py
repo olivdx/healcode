@@ -143,6 +143,30 @@ async def create_project_record(session: AsyncSession, data: ProjectCreate) -> t
     return project, key
 
 
+async def update_project_settings(
+    session: AsyncSession, project: Project, data: ProjectPatch
+) -> Project:
+    """Apply a validated patch to a project (shared by the JSON API and the web UI)."""
+    if data.base_branch is not None:
+        project.base_branch = data.base_branch
+    if data.mode is not None:
+        project.mode = data.mode
+    if data.path_mappings is not None:
+        project.path_mappings = [m.model_dump(by_alias=True) for m in data.path_mappings]
+    if data.guardrails is not None:
+        project.guardrails = data.guardrails
+    await session.commit()
+    return project
+
+
+async def rotate_project_key(session: AsyncSession, project: Project) -> str:
+    """Replace the project's ingest key and return the new plaintext key (shown once)."""
+    key = new_ingest_key()
+    project.ingest_key_hash = hash_ingest_key(key)
+    await session.commit()
+    return key
+
+
 @router.post("/projects", status_code=201)
 async def create_project(
     body: ProjectCreate,
@@ -183,16 +207,7 @@ async def patch_project(
     session: AsyncSession = Depends(get_session),
 ):
     project = await get_project_or_404(session, project_id)
-    if body.base_branch is not None:
-        project.base_branch = body.base_branch
-    if body.mode is not None:
-        project.mode = body.mode
-    if body.path_mappings is not None:
-        project.path_mappings = [m.model_dump(by_alias=True) for m in body.path_mappings]
-    if body.guardrails is not None:
-        project.guardrails = body.guardrails
-    await session.commit()
-    return project_json(project)
+    return project_json(await update_project_settings(session, project, body))
 
 
 @router.post("/projects/{project_id}/ingest-key/rotate")
@@ -203,9 +218,7 @@ async def rotate_ingest_key(
     session: AsyncSession = Depends(get_session),
 ):
     project = await get_project_or_404(session, project_id)
-    key = new_ingest_key()
-    project.ingest_key_hash = hash_ingest_key(key)
-    await session.commit()
+    key = await rotate_project_key(session, project)
     return {"ingest_key": key, "ingest_url": ingest_url(request, project)}
 
 

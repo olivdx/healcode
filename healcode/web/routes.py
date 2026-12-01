@@ -2,16 +2,29 @@
 
 import logging
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from healcode.api.projects import REPO_RE, ProjectCreate, create_project_record, ingest_url
+from healcode.api.errors_actions import GroupActionConflict, GroupNotFound, set_group_status
+from healcode.api.jobs import FixConflict, manual_fix_group
+from healcode.api.projects import (
+    REPO_RE,
+    ProjectCreate,
+    ProjectPatch,
+    create_project_record,
+    ingest_url,
+    rotate_project_key,
+    update_project_settings,
+)
 from healcode.auth.deps import SESSION_COOKIE
 from healcode.auth.github_oauth import _app_config_or_503, _secure
 from healcode.db.models import (
+    GUARDRAIL_DEFAULTS,
     ErrorGroup,
     FixJob,
     GitHubInstallation,
@@ -22,8 +35,9 @@ from healcode.db.models import (
 from healcode.db.session import get_session
 from healcode.github_app.config import AppConfigError
 from healcode.gitops.provider import ProviderError
+from healcode.ingest.service import EnqueueError
 from healcode.web.csrf import verify_csrf
-from healcode.web.deps import LOGIN_PATH, ui_admin, ui_user
+from healcode.web.deps import LOGIN_PATH, UiError, ui_admin, ui_user
 from healcode.web.templating import render
 
 logger = logging.getLogger(__name__)
@@ -31,6 +45,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/app")
 
 PROVIDER_ERROR = "Không thể tải dữ liệu từ GitHub. Hãy thử lại sau."
+ENQUEUE_ERROR = "Không thể xếp job: hàng đợi tạm thời không khả dụng, hãy thử lại sau."
+ERRORS_PAGE_SIZE = 50
+JOBS_LIMIT = 20
+ROW_ACTIONS = ("fix", "ignore", "reopen")
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 @router.get("/login", response_model=None)
@@ -170,6 +189,8 @@ async def repos_partial(
     _: User = Depends(ui_admin),
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
+    if not installation_id:
+        return await render(request, "partials/repo_select.html", empty=True)
     iid = await _allowed_installation_id(request, session, installation_id)
     if iid is None:
         return await render(request, "partials/repo_select.html", error="Installation không hợp lệ.")
@@ -223,7 +244,7 @@ async def create_project(
     try:
         data = ProjectCreate.model_validate(
             {
-                "name": form.get("name") or repo.split("/")[1],
+                "name": form.get("name", "").strip() or repo.split("/")[1],
                 "repo_full_name": repo,
                 "github_installation_id": iid,
                 "base_branch": branch,
@@ -242,11 +263,248 @@ async def create_project(
         logger.warning("validating project against github failed", exc_info=True)
         return await reject(PROVIDER_ERROR)
     project, key = await create_project_record(session, data)
-    return await render(
+    response = await render(
         request,
         "project_created.html",
         user=user,
         project=project,
         ingest_url=ingest_url(request, project),
         ingest_key=key,
+    )
+    response.headers.update(NO_STORE)
+    return response
+
+
+def _mappings_text(project: Project) -> str:
+    return "\n".join(f"{m['from']} => {m['to']}" for m in project.path_mappings or [])
+
+
+def _settings_form(project: Project) -> dict[str, str]:
+    form = {
+        "base_branch": project.base_branch,
+        "mode": project.mode.value,
+        "path_mappings": _mappings_text(project),
+    }
+    for name in GUARDRAIL_DEFAULTS:
+        value = (project.guardrails or {}).get(name)
+        form[name] = "" if value is None else str(value)
+    return form
+
+
+def _parse_settings(form: dict[str, str]) -> tuple[ProjectPatch | None, dict[str, str]]:
+    """Turn the settings form into a ProjectPatch, reporting problems per field."""
+    errors: dict[str, str] = {}
+    mappings: list[dict[str, str]] = []
+    for n, line in enumerate(form.get("path_mappings", "").splitlines(), start=1):
+        if not line.strip():
+            continue
+        left, sep, right = line.partition("=>")
+        if not sep or not left.strip() or not right.strip():
+            errors["path_mappings"] = f"Dòng {n} phải có dạng: from => to."
+            break
+        mappings.append({"from": left.strip(), "to": right.strip()})
+    guardrails: dict[str, int] = {}
+    for name in GUARDRAIL_DEFAULTS:
+        raw = form.get(name, "").strip()
+        if not raw:
+            continue
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 9:
+            errors[name] = "Phải là số nguyên dương."
+        else:
+            guardrails[name] = int(raw)
+    if errors:
+        return None, errors
+    try:
+        patch = ProjectPatch.model_validate(
+            {
+                "base_branch": form.get("base_branch", "").strip(),
+                "mode": form.get("mode", ""),
+                "path_mappings": mappings,
+                "guardrails": guardrails,
+            }
+        )
+    except ValidationError as exc:
+        for err in exc.errors():
+            loc = err["loc"]
+            field = str(loc[1]) if loc[0] == "guardrails" and len(loc) > 1 else str(loc[0])
+            errors.setdefault(field, "Giá trị không hợp lệ.")
+        return None, errors
+    return patch, errors
+
+
+async def _detail_page(
+    request: Request,
+    user: User,
+    session: AsyncSession,
+    project: Project,
+    *,
+    page: int = 1,
+    form: dict[str, str] | None = None,
+    field_errors: dict[str, str] | None = None,
+    saved: bool = False,
+    status_code: int = 200,
+) -> HTMLResponse:
+    rows = (
+        (
+            await session.execute(
+                select(ErrorGroup)
+                .where(ErrorGroup.project_id == project.id)
+                .order_by(ErrorGroup.last_seen.desc(), ErrorGroup.id)
+                .limit(ERRORS_PAGE_SIZE + 1)
+                .offset((page - 1) * ERRORS_PAGE_SIZE)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    jobs = (
+        (
+            await session.execute(
+                select(FixJob)
+                .where(FixJob.project_id == project.id)
+                .order_by(FixJob.created_at.desc(), FixJob.id)
+                .limit(JOBS_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return await render(
+        request,
+        "project_detail.html",
+        status_code=status_code,
+        user=user,
+        project=project,
+        ingest_url=ingest_url(request, project),
+        groups=rows[:ERRORS_PAGE_SIZE],
+        has_next=len(rows) > ERRORS_PAGE_SIZE,
+        page=page,
+        jobs=jobs,
+        form=form if form is not None else _settings_form(project),
+        field_errors=field_errors or {},
+        guardrail_defaults=GUARDRAIL_DEFAULTS,
+        saved=saved,
+        is_admin=user.role.value == "admin",
+    )
+
+
+async def _project_or_404(session: AsyncSession, project_id: UUID) -> Project:
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise UiError(404, "Không tìm thấy project.")
+    return project
+
+
+@router.get("/projects/{project_id}", response_class=HTMLResponse)
+async def project_detail(
+    request: Request,
+    project_id: UUID,
+    page: str = "1",
+    user: User = Depends(ui_user),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    project = await _project_or_404(session, project_id)
+    number = int(page) if page.isascii() and page.isdigit() and 0 < int(page) < 10**6 else 1
+    return await _detail_page(request, user, session, project, page=number)
+
+
+@router.post(
+    "/projects/{project_id}/settings",
+    response_class=HTMLResponse,
+    dependencies=[Depends(verify_csrf)],
+)
+async def update_settings(
+    request: Request,
+    project_id: UUID,
+    user: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    project = await _project_or_404(session, project_id)
+    raw = await request.form()
+    form = {k: v for k, v in raw.items() if isinstance(v, str) and k != "csrf_token"}
+    patch, errors = _parse_settings(form)
+    if patch is None:
+        return await _detail_page(
+            request, user, session, project, form=form, field_errors=errors, status_code=422
+        )
+    project = await update_project_settings(session, project, patch)
+    return await _detail_page(request, user, session, project, saved=True)
+
+
+@router.post(
+    "/projects/{project_id}/rotate-key",
+    response_class=HTMLResponse,
+    dependencies=[Depends(verify_csrf)],
+)
+async def rotate_key(
+    request: Request,
+    project_id: UUID,
+    user: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    project = await _project_or_404(session, project_id)
+    key = await rotate_project_key(session, project)
+    response = await render(
+        request,
+        "project_created.html",
+        user=user,
+        project=project,
+        ingest_url=ingest_url(request, project),
+        ingest_key=key,
+        heading="Ingest key mới",
+    )
+    response.headers.update(NO_STORE)
+    return response
+
+
+async def _fresh_group(session: AsyncSession, project_id: UUID, group_id: UUID) -> ErrorGroup:
+    group = (
+        await session.execute(
+            select(ErrorGroup)
+            .where(ErrorGroup.id == group_id, ErrorGroup.project_id == project_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if group is None:
+        raise UiError(404, "Không tìm thấy nhóm lỗi.")
+    return group
+
+
+@router.post(
+    "/projects/{project_id}/errors/{group_id}/{action}",
+    response_class=HTMLResponse,
+    dependencies=[Depends(verify_csrf)],
+)
+async def error_action(
+    request: Request,
+    project_id: UUID,
+    group_id: UUID,
+    action: str,
+    _: User = Depends(ui_user),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    if action not in ROW_ACTIONS:
+        raise UiError(404, "Hành động không tồn tại.")
+    await _project_or_404(session, project_id)
+    group = await _fresh_group(session, project_id, group_id)
+    message: str | None = None
+    try:
+        if action == "fix":
+            await manual_fix_group(request.app.state.enqueue, session, group)
+        elif action == "ignore":
+            await set_group_status(session, project_id, group_id, "ignore")
+        else:
+            await set_group_status(session, project_id, group_id, "reopen")
+    except GroupNotFound:
+        raise UiError(404, "Không tìm thấy nhóm lỗi.") from None
+    except FixConflict as exc:
+        message = exc.detail
+    except GroupActionConflict as exc:
+        message = exc.reason
+    except EnqueueError:
+        logger.warning("enqueue failed for manual fix", exc_info=True)
+        message = ENQUEUE_ERROR
+    group = await _fresh_group(session, project_id, group_id)
+    return await render(
+        request, "partials/error_row.html", g=group, project_id=project_id, message=message
     )

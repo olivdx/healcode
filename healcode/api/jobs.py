@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -49,9 +50,20 @@ async def _get_job_or_404(session: AsyncSession, job_id: UUID) -> FixJob:
     return job
 
 
-async def _manual_fix(request: Request, session: AsyncSession, group: ErrorGroup):
+class FixConflict(Exception):
+    """A manual fix cannot start (group in review or a job is already active)."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+async def manual_fix_group(
+    enqueue: Callable[[UUID], Awaitable[None]], session: AsyncSession, group: ErrorGroup
+) -> FixJob:
+    """Start a manual fix job. Raises FixConflict / EnqueueError."""
     if group.status in BLOCKING_GROUP_STATES:
-        raise HTTPException(status_code=409, detail="group already has a fix in review")
+        raise FixConflict("group already has a fix in review")
     active = (
         await session.execute(
             select(func.count())
@@ -60,11 +72,18 @@ async def _manual_fix(request: Request, session: AsyncSession, group: ErrorGroup
         )
     ).scalar_one()
     if active:
-        raise HTTPException(status_code=409, detail="a job is already active for this group")
+        raise FixConflict("a job is already active for this group")
     try:
-        job = await start_fix_job(session, group, request.app.state.enqueue)
+        return await start_fix_job(session, group, enqueue)
     except JobConflictError:
-        raise HTTPException(status_code=409, detail="a job is already active for this group")
+        raise FixConflict("a job is already active for this group") from None
+
+
+async def _manual_fix(request: Request, session: AsyncSession, group: ErrorGroup):
+    try:
+        job = await manual_fix_group(request.app.state.enqueue, session, group)
+    except FixConflict as exc:
+        raise HTTPException(status_code=409, detail=exc.detail)
     except EnqueueError:
         return JSONResponse(
             status_code=503, content={"status": "error", "reason": "enqueue_failed"}
