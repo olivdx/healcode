@@ -3,7 +3,7 @@ import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -138,6 +138,38 @@ async def _skip_reason(
     return None
 
 
+async def start_fix_job(
+    session: AsyncSession,
+    group: ErrorGroup,
+    enqueue: Callable[[UUID], Awaitable[None]],
+    now: datetime | None = None,
+) -> FixJob:
+    """Create a QUEUED job, mark the group fixing, commit, then enqueue.
+
+    On enqueue failure the job is cancelled, the group reopened and EnqueueError raised.
+    """
+    job = FixJob(
+        group_id=group.id,
+        project_id=group.project_id,
+        state=JobState.QUEUED,
+        created_at=now or datetime.now(timezone.utc),
+    )
+    session.add(job)
+    group.status = GroupStatus.fixing
+    await session.commit()
+    job_id = job.id
+    try:
+        await enqueue(job_id)
+    except Exception as exc:
+        logger.exception("enqueue failed for job %s", job_id)
+        job.state = JobState.CANCELLED
+        job.failure_reason = f"enqueue failed: {type(exc).__name__}"
+        group.status = GroupStatus.open
+        await session.commit()
+        raise EnqueueError(str(job_id)) from exc
+    return job
+
+
 async def ingest_event(
     session: AsyncSession,
     project: Project,
@@ -162,18 +194,5 @@ async def ingest_event(
         await session.commit()
         return IngestResult(status="skipped", reason=reason)
 
-    job = FixJob(group_id=group.id, project_id=project.id, state=JobState.QUEUED, created_at=now)
-    session.add(job)
-    group.status = GroupStatus.fixing
-    await session.commit()
-    job_id = job.id
-    try:
-        await enqueue(job_id)
-    except Exception as exc:
-        logger.exception("enqueue failed for job %s", job_id)
-        job.state = JobState.CANCELLED
-        job.failure_reason = f"enqueue failed: {type(exc).__name__}"
-        group.status = GroupStatus.open
-        await session.commit()
-        raise EnqueueError(str(job_id)) from exc
-    return IngestResult(status="queued", job_id=job_id)
+    job = await start_fix_job(session, group, enqueue, now)
+    return IngestResult(status="queued", job_id=job.id)

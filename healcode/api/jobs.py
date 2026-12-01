@@ -1,0 +1,161 @@
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from healcode.api.projects import get_project_or_404
+from healcode.auth.deps import current_user
+from healcode.db.models import (
+    ACTIVE_JOB_STATES,
+    ErrorGroup,
+    FixJob,
+    GroupStatus,
+    JobAttempt,
+    JobState,
+    User,
+)
+from healcode.db.session import get_session
+from healcode.ingest.service import EnqueueError, start_fix_job
+
+router = APIRouter()
+
+BLOCKING_GROUP_STATES = {GroupStatus.pr_open, GroupStatus.branch_pushed}
+
+
+def job_json(j: FixJob) -> dict[str, Any]:
+    return {
+        "id": str(j.id),
+        "group_id": str(j.group_id),
+        "project_id": str(j.project_id),
+        "state": j.state.value,
+        "branch": j.branch,
+        "base_sha": j.base_sha,
+        "pr_url": j.pr_url,
+        "failure_reason": j.failure_reason,
+        "attempts": j.attempts,
+        "created_at": j.created_at.isoformat(),
+        "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+    }
+
+
+async def _get_job_or_404(session: AsyncSession, job_id: UUID) -> FixJob:
+    job = await session.get(FixJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    return job
+
+
+async def _manual_fix(request: Request, session: AsyncSession, group: ErrorGroup):
+    if group.status in BLOCKING_GROUP_STATES:
+        raise HTTPException(status_code=409, detail="group already has a fix in review")
+    active = (
+        await session.execute(
+            select(func.count())
+            .select_from(FixJob)
+            .where(FixJob.group_id == group.id, FixJob.state.in_(ACTIVE_JOB_STATES))
+        )
+    ).scalar_one()
+    if active:
+        raise HTTPException(status_code=409, detail="a job is already active for this group")
+    try:
+        job = await start_fix_job(session, group, request.app.state.enqueue)
+    except EnqueueError:
+        return JSONResponse(
+            status_code=503, content={"status": "error", "reason": "enqueue_failed"}
+        )
+    return JSONResponse(status_code=202, content=job_json(job))
+
+
+@router.get("/projects/{project_id}/jobs")
+async def list_jobs(
+    project_id: UUID,
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await get_project_or_404(session, project_id)
+    rows = (
+        await session.execute(
+            select(FixJob)
+            .where(FixJob.project_id == project_id)
+            .order_by(FixJob.created_at.desc())
+        )
+    ).scalars()
+    return [job_json(j) for j in rows]
+
+
+@router.get("/jobs/{job_id}")
+async def get_job(
+    job_id: UUID,
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    job = await _get_job_or_404(session, job_id)
+    attempts = (
+        await session.execute(
+            select(JobAttempt).where(JobAttempt.job_id == job_id).order_by(JobAttempt.n)
+        )
+    ).scalars()
+    return {
+        **job_json(job),
+        "attempts_detail": [
+            {
+                "id": str(a.id),
+                "n": a.n,
+                "proposal": a.proposal,
+                "patch_diff": a.patch_diff,
+                "error": a.error,
+            }
+            for a in attempts
+        ],
+    }
+
+
+@router.post("/projects/{project_id}/errors/{group_id}/fix")
+async def manual_fix(
+    project_id: UUID,
+    group_id: UUID,
+    request: Request,
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await get_project_or_404(session, project_id)
+    group = await session.get(ErrorGroup, group_id)
+    if group is None or group.project_id != project_id:
+        raise HTTPException(status_code=404, detail="error group not found")
+    return await _manual_fix(request, session, group)
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_job(
+    job_id: UUID,
+    request: Request,
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    job = await _get_job_or_404(session, job_id)
+    group = await session.get(ErrorGroup, job.group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="error group not found")
+    return await _manual_fix(request, session, group)
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_job(
+    job_id: UUID,
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    job = await _get_job_or_404(session, job_id)
+    if job.state != JobState.QUEUED:
+        raise HTTPException(status_code=409, detail="only queued jobs can be cancelled")
+    job.state = JobState.CANCELLED
+    job.finished_at = datetime.now(timezone.utc)
+    group = await session.get(ErrorGroup, job.group_id)
+    if group is not None and group.status == GroupStatus.fixing:
+        group.status = GroupStatus.open
+    await session.commit()
+    return job_json(job)
