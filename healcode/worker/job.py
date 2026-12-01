@@ -1,0 +1,477 @@
+"""Fix job pipeline: prepare a worktree, ask the LLM for a patch, push a branch / draft PR.
+
+Every job state change is a conditional UPDATE (``WHERE id=:id AND state=:expected``).
+If it matches no row the job was changed elsewhere (e.g. cancelled), so the worker
+stops, cleans up and returns the job's current state.
+
+Safety: the repository's code is never executed (static syntax check only), only
+``healcode/*`` branches are pushed, PRs are always drafts labelled
+``healcode:unverified``, and the auth header never reaches the DB or the logs.
+"""
+
+import asyncio
+import logging
+import secrets
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Protocol
+from uuid import UUID
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from healcode.db.models import (
+    ErrorEvent as ErrorEventRow,
+    ErrorGroup,
+    FixJob,
+    GroupStatus,
+    JobAttempt,
+    JobState,
+    Project,
+    ProjectMode,
+)
+from healcode.domain.error_event import ErrorEvent, Frame
+from healcode.domain.paths import (
+    UnsafePathError,
+    apply_path_mappings,
+    guarded_path,
+    normalize_frame_path,
+)
+from healcode.fixer.context import build_context
+from healcode.fixer.llm import (
+    FixProposal,
+    LLMClient,
+    ProposalError,
+    build_prompt,
+    parse_proposal,
+)
+from healcode.fixer.patch import PatchError, apply_edits
+from healcode.fixer.syntax import check_syntax
+from healcode.gitops.provider import GitProvider, ProviderError
+from healcode.gitops.workspace import BaseBranchNotFound, GitError, GitWorkspace
+
+logger = logging.getLogger(__name__)
+
+LOCK_TTL_S = 1800
+PR_LABELS = ["healcode:unverified"]
+UNVERIFIED_LINE = "⚠️ Chưa được kiểm chứng bằng cách chạy code"
+NO_FRAMES_REASON = "no in-app frames found in repository"
+_MAX_REASON = 500
+
+
+# -- locking -----------------------------------------------------------------
+
+
+class Locker(Protocol):
+    async def acquire(self, key: str, ttl_s: int) -> bool: ...
+
+    async def release(self, key: str) -> None: ...
+
+
+class InMemoryLocker:
+    """Single-process locker (tests / dev). Entries expire after ``ttl_s``."""
+
+    def __init__(self) -> None:
+        self._expiry: dict[str, float] = {}
+
+    async def acquire(self, key: str, ttl_s: int) -> bool:
+        now = time.monotonic()
+        expires = self._expiry.get(key)
+        if expires is not None and expires > now:
+            return False
+        self._expiry[key] = now + ttl_s
+        return True
+
+    async def release(self, key: str) -> None:
+        self._expiry.pop(key, None)
+
+
+_RELEASE_LUA = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+else
+    return 0
+end
+"""
+
+
+class RedisLocker:
+    """``SET key token NX EX ttl``; release deletes only if the token still matches."""
+
+    def __init__(self, redis: Any) -> None:
+        self._redis = redis
+        self._tokens: dict[str, str] = {}
+
+    async def acquire(self, key: str, ttl_s: int) -> bool:
+        token = secrets.token_hex(16)
+        ok = await self._redis.set(key, token, nx=True, ex=ttl_s)
+        if ok:
+            self._tokens[key] = token
+            return True
+        return False
+
+    async def release(self, key: str) -> None:
+        token = self._tokens.pop(key, None)
+        if token is None:
+            return
+        await self._redis.eval(_RELEASE_LUA, 1, key, token)
+
+
+# -- public API --------------------------------------------------------------
+
+
+class Deferred(Exception):
+    """The project is locked by another job; retry later (arq: ``Retry(defer=30)``)."""
+
+
+@dataclass
+class WorkerDeps:
+    session_factory: async_sessionmaker[AsyncSession]
+    provider: GitProvider
+    llm: LLMClient
+    locker: Locker
+    workspace_root: Path
+
+
+def branch_name(external_id: str, job_id: UUID) -> str:
+    return f"healcode/err-{external_id[:16]}-{job_id.hex[:8]}"
+
+
+async def run_fix_job(job_id: UUID, deps: WorkerDeps) -> JobState:
+    async with deps.session_factory() as s:
+        job = await s.get(FixJob, job_id)
+        if job is None:
+            raise LookupError(f"fix job {job_id} not found")
+        if job.state != JobState.QUEUED:
+            logger.info("job %s is %s, not QUEUED; skipping", job_id, job.state.value)
+            return job.state
+        project = await s.get(Project, job.project_id)
+        group = await s.get(ErrorGroup, job.group_id)
+        if project is None or group is None:
+            raise LookupError(f"project or group missing for job {job_id}")
+
+    lock_key = f"project:{project.id}"
+    if not await deps.locker.acquire(lock_key, LOCK_TTL_S):
+        logger.info("project %s is locked; deferring job %s", project.id, job_id)
+        raise Deferred(lock_key)
+    run = _JobRun(job_id, project, group, deps)
+    try:
+        return await run.execute()
+    finally:
+        await run.cleanup()
+        try:
+            await deps.locker.release(lock_key)
+        except Exception:
+            logger.exception("failed to release lock %s", lock_key)
+
+
+# -- pipeline ----------------------------------------------------------------
+
+
+class _Aborted(Exception):
+    """A conditional state update matched no row: the job was changed elsewhere."""
+
+
+class _AttemptFailed(Exception):
+    pass
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _render_body(job_id: UUID, proposal: FixProposal, attempts: int, error_title: str) -> str:
+    return "\n".join(
+        [
+            f"## HealCode: {error_title}",
+            "",
+            "### Root cause / Nguyên nhân",
+            proposal.root_cause,
+            "",
+            "### Summary / Tóm tắt",
+            proposal.summary,
+            "",
+            f"Attempts / Số lần thử: {attempts}",
+            "",
+            UNVERIFIED_LINE,
+            "",
+            "This patch was produced automatically and only checked for syntax. "
+            "Review it carefully before merging.",
+            "",
+            f"HealCode job: `{job_id}`",
+        ]
+    )
+
+
+class _JobRun:
+    def __init__(
+        self, job_id: UUID, project: Project, group: ErrorGroup, deps: WorkerDeps
+    ) -> None:
+        self.job_id = job_id
+        self.project = project
+        self.group = group
+        self.deps = deps
+        self.state = JobState.QUEUED
+        self.workspace: GitWorkspace | None = None
+        self.worktree: Path | None = None
+        self.auth_header: str | None = None
+        self.branch = branch_name(group.external_id, job_id)
+
+    # -- db helpers ---------------------------------------------------------
+
+    async def _transition(
+        self,
+        new: JobState,
+        group_status: GroupStatus | None = None,
+        **values: Any,
+    ) -> None:
+        async with self.deps.session_factory() as s:
+            res = await s.execute(
+                update(FixJob)
+                .where(FixJob.id == self.job_id, FixJob.state == self.state)
+                .values(state=new, **values)
+                .execution_options(synchronize_session=False)
+            )
+            if res.rowcount != 1:
+                await s.rollback()
+                logger.warning(
+                    "job %s changed elsewhere (expected %s); stopping",
+                    self.job_id, self.state.value,
+                )
+                raise _Aborted()
+            if group_status is not None:
+                await s.execute(
+                    update(ErrorGroup)
+                    .where(ErrorGroup.id == self.group.id)
+                    .values(status=group_status)
+                    .execution_options(synchronize_session=False)
+                )
+            await s.commit()
+        if new != self.state:
+            logger.info("job %s: %s -> %s", self.job_id, self.state.value, new.value)
+        self.state = new
+
+    async def _finish(
+        self, new: JobState, group_status: GroupStatus, **values: Any
+    ) -> JobState:
+        await self._transition(new, group_status, finished_at=_now(), **values)
+        return new
+
+    async def _current_state(self) -> JobState:
+        async with self.deps.session_factory() as s:
+            job = await s.get(FixJob, self.job_id)
+            return job.state if job is not None else self.state
+
+    async def _record_attempt(
+        self,
+        n: int,
+        proposal: FixProposal | None,
+        diff: str | None,
+        error: str | None,
+    ) -> None:
+        async with self.deps.session_factory() as s:
+            res = await s.execute(
+                update(FixJob)
+                .where(FixJob.id == self.job_id, FixJob.state == self.state)
+                .values(attempts=n)
+                .execution_options(synchronize_session=False)
+            )
+            if res.rowcount != 1:
+                await s.rollback()
+                raise _Aborted()
+            s.add(
+                JobAttempt(
+                    job_id=self.job_id,
+                    n=n,
+                    proposal=proposal.model_dump(mode="json") if proposal else None,
+                    patch_diff=diff or None,
+                    error=error,
+                )
+            )
+            await s.commit()
+
+    async def _latest_event(self) -> ErrorEventRow | None:
+        async with self.deps.session_factory() as s:
+            return (
+                await s.execute(
+                    select(ErrorEventRow)
+                    .where(ErrorEventRow.group_id == self.group.id)
+                    .order_by(ErrorEventRow.received_at.desc(), ErrorEventRow.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+    # -- secrets ------------------------------------------------------------
+
+    def _redact(self, text: str) -> str:
+        if self.auth_header:
+            text = text.replace(self.auth_header, "***")
+            token = self.auth_header.rsplit(None, 1)[-1]
+            if token:
+                text = text.replace(token, "***")
+        return text
+
+    def _reason(self, exc: BaseException, prefix: str = "") -> str:
+        if isinstance(exc, BaseBranchNotFound):
+            msg = f"base branch '{exc.base_branch}' not found"
+        elif isinstance(exc, (GitError, ProviderError, PatchError, ProposalError)):
+            # These messages are produced redacted by their modules.
+            msg = f"{type(exc).__name__}: {exc}"
+        else:
+            # Unknown exceptions may carry arbitrary data; keep only the type.
+            msg = f"unexpected error: {type(exc).__name__}"
+        return self._redact(prefix + msg)[:_MAX_REASON]
+
+    # -- steps --------------------------------------------------------------
+
+    async def execute(self) -> JobState:
+        try:
+            return await self._pipeline()
+        except _Aborted:
+            return await self._current_state()
+        except Exception as exc:
+            logger.warning(
+                "job %s failed: %s", self.job_id, self._reason(exc)
+            )
+            try:
+                return await self._finish(
+                    JobState.FAILED, GroupStatus.open, failure_reason=self._reason(exc)
+                )
+            except _Aborted:
+                return await self._current_state()
+
+    async def cleanup(self) -> None:
+        if self.workspace is None:
+            return
+        try:
+            await asyncio.to_thread(self.workspace.remove_worktree, self.job_id)
+        except Exception as exc:
+            logger.warning(
+                "job %s: failed to remove worktree: %s", self.job_id, self._reason(exc)
+            )
+
+    async def _pipeline(self) -> JobState:
+        await self._transition(JobState.PREPARING)
+        project = self.project
+        self.auth_header = await self.deps.provider.installation_auth_header(
+            project.github_installation_id
+        )
+        self.workspace = GitWorkspace(
+            self.deps.workspace_root,
+            self.deps.provider.clone_url(project.repo_full_name),
+            self.auth_header,
+        )
+        await asyncio.to_thread(self.workspace.ensure_mirror)
+        self.worktree, base_sha = await asyncio.to_thread(
+            self.workspace.add_worktree, self.job_id, project.base_branch, self.branch
+        )
+
+        await self._transition(JobState.ANALYZING, base_sha=base_sha)
+        event = await self._analyze()
+        if event is None:
+            return await self._finish(
+                JobState.NEEDS_HUMAN, GroupStatus.open, failure_reason=NO_FRAMES_REASON
+            )
+
+        await self._transition(JobState.PATCHING)
+        result = await self._patch_loop(event)
+        if isinstance(result, str):
+            return await self._finish(
+                JobState.NEEDS_HUMAN,
+                GroupStatus.open,
+                failure_reason=f"all attempts failed; last error: {result}"[:_MAX_REASON],
+            )
+        proposal, attempts = result
+
+        await self._transition(JobState.PUSHING)
+        title = self.group.title
+        await asyncio.to_thread(
+            self.workspace.commit_all, self.worktree, f"fix: {title[:60]} (healcode)"
+        )
+        await asyncio.to_thread(self.workspace.push, self.worktree, self.branch)
+        # Record the branch only once it exists on the remote (kept for humans on failure).
+        await self._transition(JobState.PUSHING, branch=self.branch)
+
+        if project.mode == ProjectMode.branch_only:
+            return await self._finish(JobState.BRANCH_PUSHED, GroupStatus.branch_pushed)
+
+        try:
+            pr_url = await self.deps.provider.open_pull_request(
+                project.github_installation_id,
+                project.repo_full_name,
+                head=self.branch,
+                base=project.base_branch,
+                title=f"HealCode: {title[:80]}",
+                body=_render_body(self.job_id, proposal, attempts, title[:200]),
+                labels=list(PR_LABELS),
+            )
+        except Exception as exc:
+            reason = self._reason(exc, "push succeeded but PR creation failed: ")
+            logger.warning("job %s: %s", self.job_id, reason)
+            return await self._finish(JobState.FAILED, GroupStatus.open, failure_reason=reason)
+        return await self._finish(JobState.PR_OPENED, GroupStatus.pr_open, pr_url=pr_url)
+
+    async def _analyze(self) -> ErrorEvent | None:
+        row = await self._latest_event()
+        if row is None:
+            return None
+        event = ErrorEvent.model_validate(row.normalized)
+        assert self.worktree is not None
+        mapped: list[Frame] = []
+        for frame in event.frames:
+            if not frame.in_app:
+                continue
+            rel = apply_path_mappings(
+                normalize_frame_path(frame.filename), self.project.path_mappings or []
+            )
+            if not rel:
+                continue
+            try:
+                target = guarded_path(self.worktree, rel)
+            except UnsafePathError:
+                continue
+            if not target.is_file():
+                continue
+            mapped.append(frame.model_copy(update={"filename": rel}))
+        if not mapped:
+            return None
+        return event.model_copy(update={"frames": mapped})
+
+    async def _patch_loop(self, event: ErrorEvent) -> tuple[FixProposal, int] | str:
+        """Return (proposal, attempts) on success or the last error message."""
+        assert self.workspace is not None and self.worktree is not None
+        ws, worktree = self.workspace, self.worktree
+        context = await asyncio.to_thread(build_context, worktree, event.frames)
+        max_attempts = self.project.guardrail("max_attempts")
+        max_files = self.project.guardrail("max_files")
+        max_diff_lines = self.project.guardrail("max_diff_lines")
+        previous_error: str | None = None
+        for n in range(1, max_attempts + 1):
+            proposal: FixProposal | None = None
+            diff: str | None = None
+            error: str | None = None
+            try:
+                text = await self.deps.llm.complete(
+                    build_prompt(event, context, previous_error)
+                )
+                proposal = parse_proposal(text)
+                changed = await asyncio.to_thread(
+                    apply_edits, worktree, proposal.edits, max_files, max_diff_lines
+                )
+                diff = await asyncio.to_thread(ws.diff, worktree)
+                for rel in changed:
+                    msg = await asyncio.to_thread(check_syntax, worktree / rel)
+                    if msg:
+                        raise _AttemptFailed(msg.replace(str(worktree / rel), rel, 1))
+            except (ProposalError, PatchError, _AttemptFailed) as exc:
+                error = str(exc)
+                logger.info("job %s: attempt %d failed: %s", self.job_id, n, error[:200])
+                await asyncio.to_thread(ws.reset, worktree)
+            await self._record_attempt(n, proposal, diff, error)
+            if error is None:
+                assert proposal is not None
+                return proposal, n
+            previous_error = error
+        return previous_error or "no attempts allowed"

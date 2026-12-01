@@ -1,5 +1,6 @@
 import difflib
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -40,6 +41,14 @@ def _read_text(target: Path, rel: str) -> str:
         return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise PatchError(f"{rel}: file is not valid UTF-8") from exc
+
+
+_BARE_LF_RE = re.compile(r"(?<!\r)\n")
+
+
+def _to_crlf(text: str) -> str:
+    """Convert bare LF to CRLF, leaving existing CRLF untouched."""
+    return _BARE_LF_RE.sub("\r\n", text)
 
 
 def _count_changed_lines(old: str, new: str) -> int:
@@ -123,12 +132,17 @@ def apply_edits(
         if edit.search == "":
             contents[rel] = edit.replace
         else:
-            count = contents[rel].count(edit.search)
+            search, replace = edit.search, edit.replace
+            original = originals[rel]
+            if original is not None and "\r\n" in original:
+                # build_context strips \r, so LLM edits arrive with LF endings.
+                search, replace = _to_crlf(search), _to_crlf(replace)
+            count = contents[rel].count(search)
             if count == 0:
                 raise PatchError(f"{rel}: search text not found")
             if count > 1:
                 raise PatchError(f"{rel}: search text matches {count} times, must be unique")
-            contents[rel] = contents[rel].replace(edit.search, edit.replace, 1)
+            contents[rel] = contents[rel].replace(search, replace, 1)
 
     paths = list(contents)
     for a in paths:

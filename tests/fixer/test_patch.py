@@ -235,3 +235,24 @@ def test_new_file_not_0600(tmp_path):
     _apply(tmp_path, [Edit(path="n.py", search="", replace="x\n")])
     mode = (tmp_path / "n.py").stat().st_mode & 0o777
     assert mode != 0o600 and mode & 0o044
+
+
+def test_lf_search_matches_crlf_file_and_keeps_crlf(tmp_path):
+    _w(tmp_path, "a.py", "def f():\r\n    return 1 / 0\r\n\r\nx = 2\r\n")
+    edits = [
+        Edit(
+            path="a.py",
+            search="def f():\n    return 1 / 0\n",
+            replace="def f():\n    # fixed\n    return 0\n",
+        )
+    ]
+    _apply(tmp_path, edits)
+    data = (tmp_path / "a.py").read_bytes()
+    assert data == b"def f():\r\n    # fixed\r\n    return 0\r\n\r\nx = 2\r\n"
+    assert b"\n" not in data.replace(b"\r\n", b"")
+
+
+def test_crlf_search_on_crlf_file_not_doubled(tmp_path):
+    _w(tmp_path, "a.py", "a = 1\r\nb = 2\r\n")
+    _apply(tmp_path, [Edit(path="a.py", search="a = 1\r\n", replace="a = 3\r\n")])
+    assert (tmp_path / "a.py").read_bytes() == b"a = 3\r\nb = 2\r\n"

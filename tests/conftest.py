@@ -129,3 +129,14 @@ class FakeLLM:
         if len(self.prompts) > len(self._responses):
             raise AssertionError("FakeLLM called more times than it has responses")
         return self._responses[len(self.prompts) - 1]
+
+
+@pytest.fixture
+def fake_git_provider_cls() -> type[FakeGitProvider]:
+    """FakeGitProvider class (``from conftest import`` is ambiguous across test dirs)."""
+    return FakeGitProvider
+
+
+@pytest.fixture
+def fake_llm_cls() -> type[FakeLLM]:
+    return FakeLLM

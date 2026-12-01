@@ -1,0 +1,461 @@
+import json
+import subprocess
+
+import pytest
+from sqlalchemy import select, update
+
+from healcode.db.models import (
+    ErrorEvent as ErrorEventRow,
+    ErrorGroup,
+    FixJob,
+    GroupStatus,
+    JobAttempt,
+    JobState,
+    Project,
+    ProjectMode,
+)
+from healcode.domain.error_event import ErrorEvent, Frame
+from healcode.worker.job import (
+    Deferred,
+    InMemoryLocker,
+    RedisLocker,
+    WorkerDeps,
+    run_fix_job,
+)
+
+GOOD_FIX = json.dumps(
+    {
+        "root_cause": "division by zero in total()",
+        "summary": "divide by the number of items instead of zero",
+        "edits": [
+            {
+                "path": "app.py",
+                "search": "    return sum(xs) / 0",
+                "replace": "    return sum(xs) / max(len(xs), 1)",
+            }
+        ],
+    }
+)
+BAD_SEARCH = json.dumps(
+    {
+        "root_cause": "x",
+        "summary": "y",
+        "edits": [{"path": "app.py", "search": "does not exist", "replace": "z"}],
+    }
+)
+SYNTAX_ERROR = json.dumps(
+    {
+        "root_cause": "x",
+        "summary": "y",
+        "edits": [
+            {
+                "path": "app.py",
+                "search": "    return sum(xs) / 0",
+                "replace": "    return sum(xs) / (",
+            }
+        ],
+    }
+)
+GARBAGE = "I am sorry, I cannot help with that."
+AUTH_SECRET = "ZmFrZQ=="
+
+
+def _remote_branches(bare) -> list[str]:
+    out = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+        cwd=bare, check=True, capture_output=True, text=True,
+    ).stdout
+    return [line for line in out.splitlines() if line]
+
+
+def _remote_file(bare, branch: str, path: str) -> str:
+    return subprocess.run(
+        ["git", "show", f"{branch}:{path}"],
+        cwd=bare, check=True, capture_output=True, text=True,
+    ).stdout
+
+
+async def _seed(
+    session_factory,
+    *,
+    mode=ProjectMode.pr,
+    base_branch="main",
+    frames=None,
+    job_state=JobState.QUEUED,
+    group=None,
+):
+    if frames is None:
+        frames = [
+            Frame(filename="/usr/lib/python3/site.py", lineno=10, function="run", in_app=False),
+            Frame(filename="/srv/app/app.py", lineno=2, function="total"),
+        ]
+    async with session_factory() as s:
+        if group is None:
+            project = Project(
+                name="demo",
+                github_installation_id=42,
+                repo_full_name="acme/demo",
+                base_branch=base_branch,
+                mode=mode,
+                path_mappings=[{"from": "/srv/app/", "to": ""}],
+                guardrails={},
+                ingest_key_hash="x",
+            )
+            s.add(project)
+            await s.flush()
+            group = ErrorGroup(
+                project_id=project.id,
+                source="generic",
+                external_id="f" * 32,
+                title="ZeroDivisionError: division by zero",
+                status=GroupStatus.fixing,
+                event_count=1,
+            )
+            s.add(group)
+            await s.flush()
+            event = ErrorEvent(
+                exception_type="ZeroDivisionError",
+                exception_value="division by zero",
+                frames=frames,
+            )
+            s.add(ErrorEventRow(group_id=group.id, normalized=event.model_dump(mode="json")))
+        job = FixJob(group_id=group.id, project_id=group.project_id, state=job_state)
+        s.add(job)
+        await s.commit()
+        return job.id, group
+
+
+@pytest.fixture
+def make_deps(session_factory, remote_repo, tmp_path, fake_git_provider_cls, fake_llm_cls):
+    def _make(responses, fail_open_pr=False, locker=None):
+        return WorkerDeps(
+            session_factory=session_factory,
+            provider=fake_git_provider_cls(clone_url=remote_repo, fail_open_pr=fail_open_pr),
+            llm=fake_llm_cls(responses),
+            locker=locker or InMemoryLocker(),
+            workspace_root=tmp_path / "ws",
+        )
+
+    return _make
+
+
+async def _load(session_factory, job_id):
+    async with session_factory() as s:
+        job = await s.get(FixJob, job_id)
+        group = await s.get(ErrorGroup, job.group_id)
+        attempts = (
+            await s.execute(
+                select(JobAttempt).where(JobAttempt.job_id == job_id).order_by(JobAttempt.n)
+            )
+        ).scalars().all()
+        return job, group, list(attempts)
+
+
+def _worktree(deps, job_id):
+    return deps.workspace_root / "worktrees" / job_id.hex
+
+
+async def test_happy_path_opens_draft_pr(session_factory, make_deps, remote_repo_path):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX])
+
+    state = await run_fix_job(job_id, deps)
+
+    assert state == JobState.PR_OPENED
+    job, group, attempts = await _load(session_factory, job_id)
+    assert job.state == JobState.PR_OPENED
+    assert job.finished_at is not None
+    assert job.attempts == 1
+    assert job.base_sha
+    expected_branch = f"healcode/err-{('f' * 32)[:16]}-{job_id.hex[:8]}"
+    assert job.branch == expected_branch
+    assert expected_branch in _remote_branches(remote_repo_path)
+    assert "max(len(xs), 1)" in _remote_file(remote_repo_path, expected_branch, "app.py")
+    assert group.status == GroupStatus.pr_open
+    pr = deps.provider.prs[0]
+    assert pr["labels"] == ["healcode:unverified"]
+    assert pr["head"] == expected_branch and pr["base"] == "main"
+    assert pr["title"] == "HealCode: ZeroDivisionError: division by zero"
+    assert pr["installation_id"] == 42 and pr["repo_full_name"] == "acme/demo"
+    for needle in (
+        "division by zero in total()",
+        "divide by the number of items",
+        "⚠️ Chưa được kiểm chứng bằng cách chạy code",
+        str(job_id),
+    ):
+        assert needle in pr["body"]
+    assert job.pr_url == "https://github.com/acme/demo/pull/1"
+    assert len(attempts) == 1 and attempts[0].n == 1 and attempts[0].error is None
+    assert attempts[0].proposal["root_cause"] == "division by zero in total()"
+    assert "max(len(xs), 1)" in attempts[0].patch_diff
+    # prompt received the mapped (repo-relative) path and code context
+    assert "app.py:2 in total" in deps.llm.prompts[0]
+    assert "/srv/app/" not in deps.llm.prompts[0]
+    assert "return sum(xs) / 0" in deps.llm.prompts[0]
+    assert not _worktree(deps, job_id).exists()
+    # base branch untouched
+    assert "max(len(xs)" not in _remote_file(remote_repo_path, "main", "app.py")
+
+
+async def test_branch_only_mode_pushes_without_pr(session_factory, make_deps, remote_repo_path):
+    job_id, _ = await _seed(session_factory, mode=ProjectMode.branch_only)
+    deps = make_deps([GOOD_FIX])
+
+    assert await run_fix_job(job_id, deps) == JobState.BRANCH_PUSHED
+    job, group, _ = await _load(session_factory, job_id)
+    assert job.pr_url is None and job.finished_at is not None
+    assert group.status == GroupStatus.branch_pushed
+    assert job.branch in _remote_branches(remote_repo_path)
+    assert deps.provider.prs == []
+
+
+async def test_no_in_app_frames_needs_human(session_factory, make_deps, remote_repo_path):
+    frames = [
+        Frame(filename="/usr/lib/python3/site.py", lineno=1, in_app=False),
+        Frame(filename="/srv/app/missing.py", lineno=3, in_app=True),
+        Frame(filename="../../etc/passwd", lineno=1, in_app=True),
+    ]
+    job_id, _ = await _seed(session_factory, frames=frames)
+    deps = make_deps([])
+
+    assert await run_fix_job(job_id, deps) == JobState.NEEDS_HUMAN
+    job, group, attempts = await _load(session_factory, job_id)
+    assert job.failure_reason == "no in-app frames found in repository"
+    assert job.finished_at is not None
+    assert group.status == GroupStatus.open
+    assert attempts == [] and deps.llm.prompts == []
+    assert _remote_branches(remote_repo_path) == ["main"]
+    assert not _worktree(deps, job_id).exists()
+
+
+async def test_retries_after_bad_patch_then_succeeds(session_factory, make_deps):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([BAD_SEARCH, GOOD_FIX])
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2
+    assert [a.n for a in attempts] == [1, 2]
+    assert "search text not found" in attempts[0].error
+    assert attempts[0].proposal is not None
+    assert attempts[1].error is None
+    # the failure was fed back to the LLM
+    assert "<previous_attempt_error>" not in deps.llm.prompts[0]
+    assert "search text not found" in deps.llm.prompts[1]
+    assert "2" in deps.provider.prs[0]["body"]
+
+
+async def test_garbage_llm_output_counts_as_failed_attempt(session_factory, make_deps):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GARBAGE, GOOD_FIX])
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2
+    assert attempts[0].proposal is None
+    assert attempts[0].patch_diff is None
+    assert "not valid JSON" in attempts[0].error
+    assert "not valid JSON" in deps.llm.prompts[1]
+
+
+async def test_syntax_error_triggers_retry(session_factory, make_deps, remote_repo_path):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([SYNTAX_ERROR, GOOD_FIX])
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2
+    assert attempts[0].error.startswith("app.py:")
+    assert str(deps.workspace_root) not in attempts[0].error
+    assert attempts[0].error in deps.llm.prompts[1]
+    # the broken attempt was reset before the good one: final file has no "/ ("
+    content = _remote_file(remote_repo_path, job.branch, "app.py")
+    assert "/ (" not in content and "max(len(xs), 1)" in content
+
+
+async def test_all_attempts_fail_needs_human_nothing_pushed(
+    session_factory, make_deps, remote_repo_path
+):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([BAD_SEARCH, GARBAGE, SYNTAX_ERROR])
+
+    assert await run_fix_job(job_id, deps) == JobState.NEEDS_HUMAN
+    job, group, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 3 and len(attempts) == 3
+    assert all(a.error for a in attempts)
+    assert job.failure_reason
+    assert job.branch is None and job.finished_at is not None
+    assert group.status == GroupStatus.open
+    assert _remote_branches(remote_repo_path) == ["main"]
+    assert deps.provider.prs == []
+    assert not _worktree(deps, job_id).exists()
+
+
+async def test_max_attempts_guardrail_respected(session_factory, make_deps):
+    job_id, group = await _seed(session_factory)
+    async with session_factory() as s:
+        await s.execute(
+            update(Project).where(Project.id == group.project_id).values(
+                guardrails={"max_attempts": 1}
+            )
+        )
+        await s.commit()
+    deps = make_deps([BAD_SEARCH])
+    assert await run_fix_job(job_id, deps) == JobState.NEEDS_HUMAN
+    job, _, _ = await _load(session_factory, job_id)
+    assert job.attempts == 1
+
+
+async def test_missing_base_branch_fails_cleanly(session_factory, make_deps, remote_repo_path):
+    job_id, _ = await _seed(session_factory, base_branch="develop")
+    deps = make_deps([])
+
+    assert await run_fix_job(job_id, deps) == JobState.FAILED
+    job, group, _ = await _load(session_factory, job_id)
+    assert "base branch" in job.failure_reason
+    assert job.failure_reason == "base branch 'develop' not found"
+    assert AUTH_SECRET not in job.failure_reason
+    assert job.finished_at is not None
+    assert group.status == GroupStatus.open
+    assert not _worktree(deps, job_id).exists()
+    assert _remote_branches(remote_repo_path) == ["main"]
+
+
+async def test_pr_creation_failure_after_push_keeps_branch(
+    session_factory, make_deps, remote_repo_path
+):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX], fail_open_pr=True)
+
+    assert await run_fix_job(job_id, deps) == JobState.FAILED
+    job, group, _ = await _load(session_factory, job_id)
+    assert job.failure_reason.startswith("push succeeded but PR creation failed: ")
+    assert "fake open_pull_request failure" in job.failure_reason
+    assert job.branch and job.branch in _remote_branches(remote_repo_path)
+    assert group.status == GroupStatus.open
+    assert len(job.failure_reason) <= 500
+
+
+async def test_locked_project_raises_deferred_and_keeps_queued(session_factory, make_deps):
+    job_id, group = await _seed(session_factory)
+    locker = InMemoryLocker()
+    assert await locker.acquire(f"project:{group.project_id}", 60)
+    deps = make_deps([GOOD_FIX], locker=locker)
+
+    with pytest.raises(Deferred):
+        await run_fix_job(job_id, deps)
+    job, _, _ = await _load(session_factory, job_id)
+    assert job.state == JobState.QUEUED
+    assert deps.llm.prompts == []
+    # still held by the original owner
+    assert not await locker.acquire(f"project:{group.project_id}", 60)
+
+
+async def test_lock_released_after_run(session_factory, make_deps):
+    job_id, group = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX])
+    await run_fix_job(job_id, deps)
+    assert await deps.locker.acquire(f"project:{group.project_id}", 60)
+
+
+async def test_cancelled_job_is_skipped(session_factory, make_deps):
+    job_id, _ = await _seed(session_factory, job_state=JobState.CANCELLED)
+    deps = make_deps([GOOD_FIX])
+
+    assert await run_fix_job(job_id, deps) == JobState.CANCELLED
+    assert deps.llm.prompts == []
+    assert not (deps.workspace_root / "worktrees").exists()
+
+
+async def test_job_changed_elsewhere_stops_processing(
+    session_factory, make_deps, remote_repo_path, fake_llm_cls
+):
+    """R12: a conditional update that matches no row stops the worker."""
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([BAD_SEARCH])
+
+    class HijackLLM(fake_llm_cls):
+        async def complete(self, prompt):
+            async with session_factory() as s:
+                await s.execute(
+                    update(FixJob).where(FixJob.id == job_id).values(
+                        state=JobState.FAILED, failure_reason="changed elsewhere"
+                    )
+                )
+                await s.commit()
+            return await super().complete(prompt)
+
+    deps.llm = HijackLLM([BAD_SEARCH, GOOD_FIX, GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.FAILED
+    job, _, _ = await _load(session_factory, job_id)
+    assert job.failure_reason == "changed elsewhere"
+    assert len(deps.llm.prompts) == 1
+    assert _remote_branches(remote_repo_path) == ["main"]
+    assert not _worktree(deps, job_id).exists()
+
+
+async def test_two_jobs_same_group_use_distinct_branches(
+    session_factory, make_deps, remote_repo_path
+):
+    job1, group = await _seed(session_factory, mode=ProjectMode.branch_only)
+    deps = make_deps([GOOD_FIX, GOOD_FIX])
+    assert await run_fix_job(job1, deps) == JobState.BRANCH_PUSHED
+    job2, _ = await _seed(session_factory, group=group)
+    assert await run_fix_job(job2, deps) == JobState.BRANCH_PUSHED
+
+    j1, _, _ = await _load(session_factory, job1)
+    j2, _, _ = await _load(session_factory, job2)
+    assert j1.branch != j2.branch
+    assert j1.branch.startswith("healcode/err-ffffffffffffffff-")
+    assert j2.branch.startswith("healcode/err-ffffffffffffffff-")
+    branches = _remote_branches(remote_repo_path)
+    assert j1.branch in branches and j2.branch in branches
+
+
+async def test_in_memory_locker_ttl_and_release():
+    locker = InMemoryLocker()
+    assert await locker.acquire("k", 60)
+    assert not await locker.acquire("k", 60)
+    await locker.release("k")
+    assert await locker.acquire("k", 60)
+    assert await locker.acquire("other", 60)
+    expired = InMemoryLocker()
+    assert await expired.acquire("k", 0)
+    assert await expired.acquire("k", 60)
+
+
+class _FakeRedis:
+    def __init__(self, set_result=True):
+        self.set_result = set_result
+        self.calls = []
+
+    async def set(self, key, value, nx=False, ex=None):
+        self.calls.append(("set", key, value, nx, ex))
+        return self.set_result
+
+    async def eval(self, script, numkeys, *args):
+        self.calls.append(("eval", script, numkeys, *args))
+        return 1
+
+
+async def test_redis_locker_uses_set_nx_and_compare_and_delete():
+    redis = _FakeRedis()
+    locker = RedisLocker(redis)
+    assert await locker.acquire("project:1", 1800)
+    _, key, token, nx, ex = redis.calls[0]
+    assert key == "project:1" and nx is True and ex == 1800 and len(token) >= 16
+    await locker.release("project:1")
+    op, script, numkeys, k, t = redis.calls[1]
+    assert op == "eval" and numkeys == 1 and k == "project:1" and t == token
+    assert "get" in script.lower() and "del" in script.lower()
+    # a second acquire uses a fresh token
+    await locker.acquire("project:1", 1800)
+    assert redis.calls[2][2] != token
+
+
+async def test_redis_locker_release_without_acquire_is_noop():
+    redis = _FakeRedis(set_result=None)
+    locker = RedisLocker(redis)
+    assert not await locker.acquire("k", 10)
+    await locker.release("k")
+    assert [c[0] for c in redis.calls] == ["set"]
