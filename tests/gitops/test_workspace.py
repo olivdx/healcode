@@ -37,7 +37,9 @@ def test_add_worktree_missing_base_raises(ws):
 def test_commit_and_push_creates_remote_branch(ws, remote_repo_path):
     path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-2")
     (path / "app.py").write_text("def total(xs):\n    return sum(xs)\n", newline="\n")
-    assert "sum(xs)\n" in ws.diff(path) or "sum(xs)" in ws.diff(path)
+    d = ws.diff(path)
+    assert "-    return sum(xs) / 0" in d
+    assert "+    return sum(xs)" in d
     sha = ws.commit_all(path, "fix: total")
     assert len(sha) == 40
     ws.push(path, "healcode/fix-2")
@@ -94,3 +96,59 @@ def test_remove_worktree_idempotent(ws):
     ws.remove_worktree(jid)
     assert not path.exists()
     ws.remove_worktree(jid)
+
+
+def test_reset_after_diff_removes_new_files(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-7")
+    (path / "new.py").write_text("x = 1\n")
+    assert "new.py" in ws.diff(path)
+    ws.reset(path)
+    assert not (path / "new.py").exists()
+    assert ws.diff(path) == ""
+
+
+def test_push_refuses_base_and_bad_branch(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-8")
+    with pytest.raises(GitError):
+        ws.push(path, "main")
+    with pytest.raises(GitError):
+        ws.push(path, "healcode/bad..name")
+
+
+def test_readd_same_branch_and_branch_deleted_on_remove(ws):
+    jid = uuid.uuid4()
+    ws.add_worktree(jid, "main", "healcode/fix-9")
+    ws.remove_worktree(jid)
+    assert _git("-C", str(ws.mirror), "branch", "--list", "healcode/fix-9") == ""
+    path, _ = ws.add_worktree(jid, "main", "healcode/fix-9")
+    assert path.exists()
+
+
+def test_ensure_mirror_repairs_missing_origin_and_wrong_url(tmp_path, remote_repo):
+    w = GitWorkspace(tmp_path / "ws", remote_repo, None)
+    w.mirror.parent.mkdir(parents=True)
+    _git("init", "--bare", str(w.mirror))
+    w.ensure_mirror()
+    assert _git("-C", str(w.mirror), "remote", "get-url", "origin") == remote_repo
+    _git("-C", str(w.mirror), "remote", "set-url", "origin", "file:///nonexistent")
+    w.ensure_mirror()
+    assert _git("-C", str(w.mirror), "remote", "get-url", "origin") == remote_repo
+
+
+@pytest.mark.parametrize("base", ["main~0", "main:app.py", "main^", "main@{1}", ""])
+def test_invalid_base_branch_raises(ws, base):
+    with pytest.raises(BaseBranchNotFound):
+        ws.add_worktree(uuid.uuid4(), base, "healcode/x")
+
+
+@pytest.mark.parametrize("var", ["GIT_TRACE", "GIT_TRACE2_EVENT", "GIT_TRACE_CURL"])
+def test_host_git_trace_does_not_receive_header(tmp_path, monkeypatch, var):
+    trace = tmp_path / "trace.log"
+    monkeypatch.setenv(var, str(trace))
+    w = GitWorkspace(
+        tmp_path / "ws", "https://127.0.0.1:9/x.git", "Authorization: Basic SECRETTOKEN"
+    )
+    with pytest.raises(GitError) as ei:
+        w.ensure_mirror()
+    assert "SECRETTOKEN" not in str(ei.value)
+    assert not trace.exists() or b"SECRETTOKEN" not in trace.read_bytes()

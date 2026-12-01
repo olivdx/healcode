@@ -1,7 +1,8 @@
 """Bare mirror + per-job worktree management through the git CLI.
 
-The auth header is only ever passed as a per-command ``-c http.extraHeader=...``
-and is never written to disk, to ``.git/config`` or into error messages.
+The auth header is only ever passed through the subprocess environment
+(GIT_CONFIG_COUNT/KEY/VALUE, scoped to the remote's origin); it is never put in
+argv, written to disk, to ``.git/config`` or into error messages.
 """
 
 import hashlib
@@ -9,11 +10,16 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import UUID
 
+import portalocker
+
 _TIMEOUT = 120
+_LOCK_TIMEOUT = 300
 _BOT_NAME = "healcode[bot]"
 _BOT_EMAIL = "healcode-bot@users.noreply.github.com"
+_BRANCH_PREFIX = "healcode/"
 _FETCH_REFSPEC = "+refs/heads/*:refs/remotes/origin/*"
 
 
@@ -51,6 +57,31 @@ class GitWorkspace:
             text = text.replace(secret, "***")
         return text
 
+    def _auth_config_key(self) -> str | None:
+        """Per-origin config key so the header is only sent to the remote's host."""
+        parsed = urlparse(self.remote_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"http.{parsed.scheme}://{host}{port}/.extraHeader"
+
+    def _env(self, auth: bool) -> dict[str, str]:
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("GIT_TRACE", "GIT_CONFIG"))
+        }
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["GIT_CONFIG_GLOBAL"] = os.devnull
+        key = self._auth_config_key()
+        if auth and self.auth_header and key:
+            env["GIT_CONFIG_COUNT"] = "1"
+            env["GIT_CONFIG_KEY_0"] = key
+            env["GIT_CONFIG_VALUE_0"] = self.auth_header
+        return env
+
     def _git(self, *args: str, auth: bool = False, identity: bool = False) -> str:
         cmd = ["git", "-c", "core.autocrlf=false"]
         if identity:
@@ -59,22 +90,27 @@ class GitWorkspace:
                 "-c", f"user.email={_BOT_EMAIL}",
                 "-c", "commit.gpgsign=false",
             ]
-        if auth and self.auth_header:
-            cmd += ["-c", f"http.extraHeader={self.auth_header}"]
         cmd += list(args)
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}
+        sub = args[2] if args[0] == "-C" else args[0]
         try:
             result = subprocess.run(
-                cmd, check=True, capture_output=True, timeout=_TIMEOUT, env=env
+                cmd, check=True, capture_output=True, timeout=_TIMEOUT,
+                env=self._env(auth),
             )
         except subprocess.CalledProcessError as exc:
             stderr = exc.stderr.decode("utf-8", "replace").strip()
-            message = f"git {args[0] if args[0] != '-C' else args[2]} failed: {stderr}"
+            message = f"git {sub} failed: {stderr}"
         except subprocess.TimeoutExpired:
-            message = f"git {args[0] if args[0] != '-C' else args[2]} timed out"
+            message = f"git {sub} timed out"
         else:
             return result.stdout.decode("utf-8", "replace")
         raise GitError(self._redact(message)) from None
+
+    def _lock(self) -> portalocker.Lock:
+        self.mirror.parent.mkdir(parents=True, exist_ok=True)
+        return portalocker.Lock(
+            str(self.mirror.with_suffix(".lock")), timeout=_LOCK_TIMEOUT
+        )
 
     def _worktree_path(self, job_id: UUID) -> Path:
         return self.root / "worktrees" / job_id.hex
@@ -82,33 +118,44 @@ class GitWorkspace:
     # -- public API --------------------------------------------------------
 
     def ensure_mirror(self) -> None:
-        if not self.mirror.exists():
-            self.mirror.parent.mkdir(parents=True, exist_ok=True)
-            self._git("init", "--bare", str(self.mirror))
-            self._git("-C", str(self.mirror), "remote", "add", "origin", self.remote_url)
-        self._git(
-            "-C", str(self.mirror), "fetch", "--prune", "--no-tags", "origin",
-            _FETCH_REFSPEC, auth=True,
-        )
+        with self._lock():
+            m = str(self.mirror)
+            if not (self.mirror / "HEAD").exists():
+                self._git("init", "--bare", m)
+            try:
+                current = self._git("-C", m, "remote", "get-url", "origin").strip()
+            except GitError:
+                self._git("-C", m, "remote", "add", "origin", self.remote_url)
+            else:
+                if current != self.remote_url:
+                    self._git("-C", m, "remote", "set-url", "origin", self.remote_url)
+            self._git(
+                "-C", m, "fetch", "--prune", "--no-tags", "origin",
+                _FETCH_REFSPEC, auth=True,
+            )
 
     def add_worktree(self, job_id: UUID, base_branch: str, branch: str) -> tuple[Path, str]:
-        ref = f"refs/remotes/origin/{base_branch}"
+        m = str(self.mirror)
         try:
+            self._git("check-ref-format", "--branch", base_branch)
             base_sha = self._git(
-                "-C", str(self.mirror), "rev-parse", "--verify", "--quiet", ref
+                "-C", m, "rev-parse", "--verify", "--quiet",
+                f"refs/remotes/origin/{base_branch}^{{commit}}",
             ).strip()
         except GitError:
             raise BaseBranchNotFound(base_branch) from None
         path = self._worktree_path(job_id)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._git(
-            "-C", str(self.mirror), "worktree", "add", "--no-track", "-b", branch,
-            str(path), ref,
-        )
+        with self._lock():
+            self._git("-C", m, "worktree", "prune")
+            self._git(
+                "-C", m, "worktree", "add", "--no-track", "-B", branch,
+                str(path), f"refs/remotes/origin/{base_branch}",
+            )
         return path, base_sha
 
     def reset(self, worktree: Path) -> None:
-        self._git("-C", str(worktree), "checkout", "HEAD", "--", ".")
+        self._git("-C", str(worktree), "reset", "-q", "--hard", "HEAD")
         self._git("-C", str(worktree), "clean", "-fd")
 
     def diff(self, worktree: Path) -> str:
@@ -124,6 +171,9 @@ class GitWorkspace:
         return self._git("-C", str(worktree), "rev-parse", "HEAD").strip()
 
     def push(self, worktree: Path, branch: str) -> None:
+        if not branch.startswith(_BRANCH_PREFIX):
+            raise GitError(f"refusing to push branch outside {_BRANCH_PREFIX}*: {branch}")
+        self._git("check-ref-format", "--branch", branch)
         self._git(
             "-C", str(worktree), "push", "origin",
             f"refs/heads/{branch}:refs/heads/{branch}", auth=True,
@@ -131,12 +181,25 @@ class GitWorkspace:
 
     def remove_worktree(self, job_id: UUID) -> None:
         path = self._worktree_path(job_id)
-        if self.mirror.exists():
+        m = str(self.mirror)
+        with self._lock():
+            branch = ""
             if path.exists():
                 try:
-                    self._git("-C", str(self.mirror), "worktree", "remove", "--force", str(path))
+                    branch = self._git("-C", str(path), "branch", "--show-current").strip()
                 except GitError:
                     pass
-            self._git("-C", str(self.mirror), "worktree", "prune")
-        if path.exists():
-            shutil.rmtree(path, ignore_errors=True)
+            if self.mirror.exists():
+                if path.exists():
+                    try:
+                        self._git("-C", m, "worktree", "remove", "--force", str(path))
+                    except GitError:
+                        pass
+                self._git("-C", m, "worktree", "prune")
+                if branch:
+                    try:
+                        self._git("-C", m, "branch", "-D", branch)
+                    except GitError:
+                        pass
+            if path.exists():
+                shutil.rmtree(path, ignore_errors=True)
