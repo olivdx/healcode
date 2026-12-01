@@ -167,3 +167,55 @@ def test_sequential_edits_same_file(tmp_path):
     ]
     _apply(tmp_path, edits)
     assert (tmp_path / "a.py").read_text() == "c\n"
+
+
+def test_diff_counts_plusplus_added(tmp_path):
+    _w(tmp_path, "a.js", "x\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.js", search="x\n", replace="++i;\n" * 500)], max_diff_lines=5)
+
+
+def test_diff_counts_minusminus_removed(tmp_path):
+    _w(tmp_path, "a.sql", "-- comment\n" * 500)
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="a.sql", search="-- comment\n" * 500, replace="x\n")], max_diff_lines=5)
+
+
+def test_diff_counts_plusplus_new_file(tmp_path):
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="n.txt", search="", replace="++\n" * 500)], max_diff_lines=5)
+
+
+def test_new_file_under_existing_file_raises_no_write(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    _w(tmp_path, "f", "file\n")
+    edits = [
+        Edit(path="a.py", search="a", replace="A"),
+        Edit(path="f/new.py", search="", replace="x\n"),
+    ]
+    with pytest.raises(PatchError):
+        _apply(tmp_path, edits)
+    assert (tmp_path / "a.py").read_text() == "a\n"
+
+
+def test_new_path_prefix_conflict_raises_no_write(tmp_path):
+    _w(tmp_path, "a.py", "a\n")
+    edits = [
+        Edit(path="a.py", search="a", replace="A"),
+        Edit(path="pkg", search="", replace="x\n"),
+        Edit(path="pkg/x.py", search="", replace="y\n"),
+    ]
+    with pytest.raises(PatchError):
+        _apply(tmp_path, edits)
+    assert (tmp_path / "a.py").read_text() == "a\n"
+    assert not (tmp_path / "pkg").exists()
+
+
+def test_dotdot_through_symlink_rejected(tmp_path):
+    _w(tmp_path, "real/a.py", "a\n")
+    try:
+        os.symlink(tmp_path / "real", tmp_path / "ln", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path="ln/a.py", search="a", replace="b")])

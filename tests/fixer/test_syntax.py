@@ -49,3 +49,20 @@ def test_read_errors_return_message(tmp_path):
     p = tmp_path / "bad.py"
     p.write_bytes(b"\xff\xfe\x00")
     assert check_syntax(p) is not None
+
+
+def test_python_bom_valid(tmp_path):
+    p = tmp_path / "a.py"
+    p.write_bytes(b"\xef\xbb\xbfx = 1\n")
+    assert check_syntax(p) is None
+
+
+def test_python_coding_cookie_latin1(tmp_path):
+    p = tmp_path / "a.py"
+    p.write_bytes("# -*- coding: latin-1 -*-\nx = '\xe9'\n".encode("latin-1"))
+    assert check_syntax(p) is None
+
+
+def test_deep_nesting_does_not_raise(tmp_path):
+    p = _f(tmp_path, "a.py", "x = " + "-" * 200000 + "1\n")
+    assert check_syntax(p) is not None

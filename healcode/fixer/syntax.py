@@ -36,20 +36,22 @@ def check_syntax(path: Path) -> str | None:
     except OSError as exc:
         return f"{path}:1: cannot read file ({exc.__class__.__name__})"
     try:
-        text = source.decode("utf-8")
-    except UnicodeDecodeError:
-        return f"{path}:1: file is not valid UTF-8"
-
-    if suffix == ".py":
+        if suffix == ".py":
+            try:
+                ast.parse(source, filename=str(path))
+            except SyntaxError as exc:
+                return f"{path}:{exc.lineno or 1}: {exc.msg}"
+            except ValueError as exc:  # e.g. null bytes
+                return f"{path}:1: {exc}"
+            return None
         try:
-            ast.parse(text, filename=str(path))
-        except SyntaxError as exc:
-            return f"{path}:{exc.lineno or 1}: {exc.msg}"
-        except ValueError as exc:  # e.g. null bytes
-            return f"{path}:1: {exc}"
-        return None
-    if suffix in _JS_EXTS:
-        return _ts_check(tree_sitter_javascript.language(), source, path)
-    if suffix == ".ts":
-        return _ts_check(tree_sitter_typescript.language_typescript(), source, path)
-    return _ts_check(tree_sitter_typescript.language_tsx(), source, path)
+            source.decode("utf-8")
+        except UnicodeDecodeError:
+            return f"{path}:1: file is not valid UTF-8"
+        if suffix in _JS_EXTS:
+            return _ts_check(tree_sitter_javascript.language(), source, path)
+        if suffix == ".ts":
+            return _ts_check(tree_sitter_typescript.language_typescript(), source, path)
+        return _ts_check(tree_sitter_typescript.language_tsx(), source, path)
+    except (MemoryError, RecursionError):
+        return f"{path}:1: file too complex to parse"

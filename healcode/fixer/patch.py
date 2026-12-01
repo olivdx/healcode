@@ -1,4 +1,6 @@
 import difflib
+import os
+import tempfile
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -30,12 +32,26 @@ def _read_text(target: Path, rel: str) -> str:
 
 
 def _count_changed_lines(old: str, new: str) -> int:
-    diff = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True))
-    return sum(
-        1
-        for line in diff
-        if line[:1] in ("+", "-") and not line.startswith(("+++", "---"))
+    diff = list(
+        difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True))
     )
+    # The first two lines are the ---/+++ file headers; everything else starting
+    # with +/- is a real added/removed line (even if its content begins with ++/--).
+    return sum(1 for line in diff[2:] if line[:1] in ("+", "-"))
+
+
+def _write_atomic(target: Path, new: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".healcode-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(new)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def apply_edits(
@@ -60,8 +76,9 @@ def apply_edits(
             raise PatchError(f"{edit.path!r}: path is the repository root")
 
         if rel not in contents:
-            if target.is_symlink() or (root / edit.path.replace("\\", "/")).is_symlink():
-                raise PatchError(f"{rel}: refusing to write through a symlink")
+            lexical = os.path.normpath(os.path.join(root, edit.path.replace("\\", "/")))
+            if os.path.normcase(lexical) != os.path.normcase(str(target)):
+                raise PatchError(f"{rel}: path passes through a symlink")
             if target.is_dir():
                 raise PatchError(f"{rel}: path is a directory")
             if edit.search == "":
@@ -76,6 +93,12 @@ def apply_edits(
                 originals[rel] = text
                 contents[rel] = text
             targets[rel] = target
+            if originals[rel] is None:
+                for anc in target.parents:
+                    if anc == root or not anc.is_relative_to(root):
+                        break
+                    if anc.exists() and not anc.is_dir():
+                        raise PatchError(f"{rel}: parent {anc.name!r} is not a directory")
             if len(contents) > max_files:
                 raise PatchError(f"too many files changed (max {max_files})")
         elif edit.search == "":
@@ -91,17 +114,24 @@ def apply_edits(
                 raise PatchError(f"{rel}: search text matches {count} times, must be unique")
             contents[rel] = contents[rel].replace(edit.search, edit.replace, 1)
 
+    paths = list(contents)
+    for a in paths:
+        if any(b.startswith(a + "/") for b in paths):
+            raise PatchError(f"{a}: conflicts with another edited path inside it")
+
     total = 0
     for rel, new in contents.items():
         total += _count_changed_lines(originals[rel] or "", new)
         if total > max_diff_lines:
             raise PatchError(f"diff too large (max {max_diff_lines} changed lines)")
 
-    for rel, new in contents.items():
-        target = targets[rel]
-        if originals[rel] is None:
-            target.parent.mkdir(parents=True, exist_ok=True)
-        with open(target, "w", encoding="utf-8", newline="") as f:
-            f.write(new)
+    try:
+        for rel, new in contents.items():
+            target = targets[rel]
+            if originals[rel] is None:
+                target.parent.mkdir(parents=True, exist_ok=True)
+            _write_atomic(target, new)
+    except OSError as exc:
+        raise PatchError(f"write failed: {exc.__class__.__name__}") from exc
 
     return list(contents.keys())
