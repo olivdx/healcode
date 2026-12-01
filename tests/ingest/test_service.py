@@ -223,3 +223,44 @@ async def test_ingest_job_conflict_maps_to_skipped_in_progress(session_factory, 
     assert rec.calls == []
     async with session_factory() as s:
         assert (await s.execute(select(func.count()).select_from(FixJob))).scalar_one() == 1
+
+
+async def test_cancelled_jobs_do_not_burn_daily_budget(session, session_factory):
+    """R10: a Redis outage (enqueue fails -> CANCELLED, sender retries) keeps the budget."""
+    project = await make_project(session_factory, max_jobs_per_day=2)
+
+    async def failing_enqueue(job_id):
+        raise ConnectionError("redis down")
+
+    for i in range(5):  # well past max_jobs_per_day
+        try:
+            await ingest_event(session, project, make_event(), failing_enqueue, NOW)
+        except service.EnqueueError:
+            pass
+        else:
+            raise AssertionError("expected EnqueueError")
+
+    jobs = (await session.execute(select(FixJob))).scalars().all()
+    assert len(jobs) == 5
+    assert all(j.state == JobState.CANCELLED for j in jobs)
+    assert all(j.finished_at is not None for j in jobs)
+
+    rec = Recorder()
+    res = await ingest_event(session, project, make_event(), rec, NOW)
+    assert res.status == "queued"
+    assert rec.calls == [res.job_id]
+
+
+async def test_hostile_client_fingerprint_stored_as_32_hex(session, session_factory):
+    project = await make_project(session_factory)
+    rec = Recorder()
+    raw = "a b~c/../" + "z" * 300
+    res = await ingest_event(session, project, make_event(fingerprint=raw), rec, NOW)
+    assert res.status == "queued"
+    group = (await session.execute(select(ErrorGroup))).scalar_one()
+    assert len(group.external_id) == 32
+    assert set(group.external_id) <= set("0123456789abcdef")
+    # same client fingerprint dedups into the same group
+    res2 = await ingest_event(session, project, make_event(fingerprint=raw), rec, NOW)
+    assert (res2.status, res2.reason) == ("skipped", "in_progress")
+    assert (await session.execute(select(func.count()).select_from(ErrorGroup))).scalar_one() == 1

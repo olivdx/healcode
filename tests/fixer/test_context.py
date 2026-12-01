@@ -75,3 +75,18 @@ def test_context_same_file_via_different_spellings_is_one_block(tmp_path):
     assert ctx.count("### g.py") == 2  # two disjoint windows, one file key
     ctx2 = build_context(tmp_path, [Frame(filename="g.py", lineno=20), Frame(filename="sub/../g.py", lineno=30)])
     assert ctx2.count("### g.py") == 1
+
+
+def test_context_skips_frame_with_nul_byte(tmp_path):
+    _write(tmp_path, "app.py", _lines(5))
+    frames = [Frame(filename="app.py", lineno=2), Frame(filename="bad\x00.py", lineno=1)]
+    ctx = build_context(tmp_path, frames)
+    assert "### app.py" in ctx
+    assert "bad" not in ctx
+
+
+def test_context_skips_lockfile_and_github_frames(tmp_path):
+    _write(tmp_path, "poetry.lock", _lines(5))
+    _write(tmp_path, ".github/CODEOWNERS", _lines(5))
+    frames = [Frame(filename="poetry.lock", lineno=1), Frame(filename=".github/CODEOWNERS", lineno=1)]
+    assert build_context(tmp_path, frames) == ""

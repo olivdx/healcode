@@ -269,7 +269,7 @@ stateDiagram-v2
 | **4. Map path** | Áp `path_mappings`, chỉ giữ frame `in_app` mà file tồn tại trong repo | Không còn frame nào → `NEEDS_HUMAN`. Nếu `release` là SHA khác `base_sha`, đưa `git diff release..base` của các file liên quan vào context để AI biết dòng đã dịch chuyển. |
 | **5. Context** | Đọc hàm/khối bao quanh từng frame, import, file test liên quan | v2 dùng đọc file + ripgrep; Zoekt là tối ưu cho repo lớn (giai đoạn sau). |
 | **6. Sinh bản sửa** | LLM trả về **khối search/replace** theo schema JSON cố định | Một schema duy nhất. Search phải khớp chính xác và duy nhất, nếu không thì yêu cầu AI làm lại. Không dùng sửa theo số dòng. |
-| **7. Áp patch** | Path guard + giới hạn | `resolve()` và bắt buộc `is_relative_to(worktree)`. Cấm `.git/`, `.github/workflows/`, file secret/env, lockfile (trừ khi cho phép). Giới hạn số file và số dòng diff. |
+| **7. Áp patch** | Path guard + giới hạn | `resolve()` và bắt buộc `is_relative_to(worktree)`. Cấm `.git/`, toàn bộ `.github/`, file secret/env, lockfile (`poetry.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Pipfile.lock`, `Cargo.lock`, `go.sum`, `composer.lock`, `Gemfile.lock`). Giới hạn số file và số dòng diff. |
 | **8. Kiểm tra tĩnh** | Parse các file đã sửa (Python `ast`, tree-sitter cho JS/TS), **không thực thi** | Lỗi cú pháp → gửi lỗi cho LLM làm lại (tối đa N lần). Kiểm chứng bằng chạy code bị hoãn (xem giai đoạn 3). |
 | **9. Push + PR** | Commit có author `healcode[bot]`, push branch, mở PR | Body PR gồm link Sentry, tóm tắt nguyên nhân, diff, trạng thái kiểm chứng, số lần thử. |
 | **10. Ghi nhận** | Cập nhật `fix_jobs`, chi phí token, metric | |

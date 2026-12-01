@@ -93,7 +93,9 @@ def test_is_denied(rel):
     assert is_denied(rel)
 
 
-@pytest.mark.parametrize("rel", ["src/app.py", ".github/CODEOWNERS", "environment.py"])
+@pytest.mark.parametrize(
+    "rel", ["src/app.py", "environment.py", "docs/github/x.md", "src/poetry_lock.py", "lock/yarn.py"]
+)
 def test_is_not_denied(rel):
     assert not is_denied(rel)
 
@@ -117,3 +119,54 @@ def test_guarded_path_rejects_symlink_alias_to_denied_dir(tmp_path):
         pytest.skip("cannot create symlink")
     with pytest.raises(DeniedPathError):
         guarded_path(tmp_path, "ci/x.yml")
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        ".github/CODEOWNERS",
+        ".github/dependabot.yml",
+        ".github/actions/setup/action.yml",
+        "sub/.github/workflows/x.yml",
+        ".GITHUB/x",
+        "poetry.lock",
+        "web/package-lock.json",
+        "web/yarn.lock",
+        "pnpm-lock.yaml",
+        "Pipfile.lock",
+        "rust/Cargo.lock",
+        "go.sum",
+        "php/composer.lock",
+        "Gemfile.lock",
+        "POETRY.LOCK",
+    ],
+)
+def test_is_denied_github_tree_and_lockfiles(rel):
+    assert is_denied(rel)
+
+
+@pytest.mark.parametrize("rel", ["a\x00b.py", "src/app.py\x00", "\x00", "x/\x00/../y.py"])
+def test_safe_join_and_guarded_path_reject_nul_byte(tmp_path, rel):
+    # OS-independent: on POSIX Path.resolve would raise a bare ValueError.
+    with pytest.raises(UnsafePathError):
+        safe_join(tmp_path, rel)
+    with pytest.raises(UnsafePathError):
+        guarded_path(tmp_path, rel)
+
+
+def test_safe_join_converts_resolve_value_error(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    def boom(self, strict=False):
+        raise ValueError("embedded null byte")
+
+    monkeypatch.setattr(Path, "resolve", boom)
+    with pytest.raises(UnsafePathError):
+        safe_join(tmp_path, "src/app.py")
+
+
+def test_guarded_path_denies_lockfile_and_github(tmp_path):
+    with pytest.raises(DeniedPathError):
+        guarded_path(tmp_path, "poetry.lock")
+    with pytest.raises(DeniedPathError):
+        guarded_path(tmp_path, ".github/CODEOWNERS")

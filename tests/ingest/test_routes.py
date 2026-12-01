@@ -141,3 +141,28 @@ async def test_enqueue_failure_returns_503_and_recovers(ctx, session_factory):
     enqueued.fail = False
     r = await client.post(f"/ingest/generic/{pid}", json=BODY, headers=auth())
     assert r.status_code == 202
+
+
+async def test_ingest_overlong_release_or_exception_type_is_422(ctx):
+    client, pid, enqueued = ctx
+    for extra in ({"release": "r" * 256}, {"exception": {"type": "E" * 256, "value": "v"}}):
+        r = await client.post(f"/ingest/generic/{pid}", json={**BODY, **extra}, headers=auth())
+        assert r.status_code == 422
+    assert enqueued == []
+
+
+async def test_ingest_overlong_fingerprint_is_accepted(ctx, session_factory):
+    from sqlalchemy import select
+
+    from healcode.db.models import ErrorGroup
+
+    client, pid, _ = ctx
+    r = await client.post(
+        f"/ingest/generic/{pid}",
+        json={**BODY, "fingerprint": "x y~" * 100},
+        headers=auth(),
+    )
+    assert r.status_code == 202
+    async with session_factory() as s:
+        group = (await s.execute(select(ErrorGroup))).scalar_one()
+        assert len(group.external_id) == 32

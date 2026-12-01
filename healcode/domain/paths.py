@@ -10,6 +10,7 @@ class UnsafePathError(ValueError):
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 _DENIED_PATTERNS = [
+    # secrets
     ".env",
     ".env.*",
     "*.pem",
@@ -18,6 +19,16 @@ _DENIED_PATTERNS = [
     "*.p12",
     "secrets.*",
     "credentials.*",
+    # lockfiles (spec §5 step 7): never hand-edited by the fixer
+    "poetry.lock",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "pipfile.lock",
+    "cargo.lock",
+    "go.sum",
+    "composer.lock",
+    "gemfile.lock",
 ]
 
 
@@ -40,10 +51,17 @@ def apply_path_mappings(p: str, mappings: list[dict]) -> str:
 
 
 def safe_join(root: Path, rel: str) -> Path:
+    # NUL is rejected up front: on POSIX ``Path.resolve`` raises a plain ValueError
+    # ("embedded null byte") that callers catching UnsafePathError would not expect.
+    if "\x00" in rel:
+        raise UnsafePathError(f"NUL byte in path: {rel!r}")
     if rel.startswith(("/", "\\")) or _DRIVE_RE.match(rel):
         raise UnsafePathError(f"absolute or drive path not allowed: {rel!r}")
-    base = root.resolve()
-    target = (base / rel.replace("\\", "/")).resolve()
+    try:
+        base = root.resolve()
+        target = (base / rel.replace("\\", "/")).resolve()
+    except (ValueError, OSError) as exc:
+        raise UnsafePathError(f"invalid path: {rel!r}") from exc
     if not target.is_relative_to(base):
         raise UnsafePathError(f"path escapes repository root: {rel!r}")
     return target
@@ -68,11 +86,9 @@ def is_denied(rel: str) -> bool:
     # Alternate data streams / drive-like components are never legitimate.
     if any(":" in seg for seg in parts):
         return True
-    if ".git" in parts:
+    # The whole .github/ tree (workflows, actions, dependabot, CODEOWNERS...) is CI code.
+    if ".git" in parts or ".github" in parts:
         return True
-    for i in range(len(parts) - 1):
-        if parts[i] == ".github" and parts[i + 1] == "workflows":
-            return True
     return any(fnmatchcase(seg, pat) for seg in parts for pat in _DENIED_PATTERNS)
 
 

@@ -138,7 +138,13 @@ async def _skip_reason(
         await session.execute(
             select(func.count())
             .select_from(FixJob)
-            .where(FixJob.project_id == project.id, FixJob.created_at > now - timedelta(hours=24))
+            .where(
+                FixJob.project_id == project.id,
+                FixJob.created_at > now - timedelta(hours=24),
+                # R10: jobs cancelled before doing any work (e.g. enqueue failure during a
+                # Redis outage, manual cancel) must not burn the daily budget.
+                FixJob.state != JobState.CANCELLED,
+            )
         )
     ).scalar_one()
     if recent >= project.guardrail("max_jobs_per_day"):
@@ -179,6 +185,7 @@ async def start_fix_job(
         logger.exception("enqueue failed for job %s", job_id)
         job.state = JobState.CANCELLED
         job.failure_reason = f"enqueue failed: {type(exc).__name__}"
+        job.finished_at = datetime.now(timezone.utc)
         group.status = GroupStatus.open
         await session.commit()
         raise EnqueueError(str(job_id)) from exc

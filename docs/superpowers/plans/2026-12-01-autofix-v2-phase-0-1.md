@@ -21,7 +21,7 @@
 - Không dùng `print`; dùng `logging`. Không log token, secret, ingest key.
 - Branch fix: `healcode/err-{external_id[:16]}-{job_id.hex[:8]}`, luôn tạo từ `origin/{base_branch}` mới nhất.
 - Giới hạn mặc định mỗi project: `max_jobs_per_day=10`, `cooldown_hours=24`, `max_attempts=3`, `max_files=10`, `max_diff_lines=200`.
-- Path cấm sửa và cấm đưa vào context: `.git/`, `.github/workflows/`, `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `secrets.*`, `credentials.*`.
+- Path cấm sửa và cấm đưa vào context: `.git/`, `.github/` (toàn bộ), `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `secrets.*`, `credentials.*`, lockfile `poetry.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Pipfile.lock`, `Cargo.lock`, `go.sum`, `composer.lock`, `Gemfile.lock`.
 - Payload ingest tối đa 256 KB.
 - Làm trên branch `feat/autofix-v2` tách từ `develop`.
 

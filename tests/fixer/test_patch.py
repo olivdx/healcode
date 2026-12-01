@@ -262,3 +262,19 @@ def test_lf_search_on_mixed_line_endings_file(tmp_path):
     _w(tmp_path, "a.py", "# header\r\ndef f():\n    return 1 / 0\n")
     _apply(tmp_path, [Edit(path="a.py", search="    return 1 / 0\n", replace="    return 0\n")])
     assert (tmp_path / "a.py").read_bytes() == b"# header\r\ndef f():\n    return 0\n"
+
+
+@pytest.mark.parametrize("path", ["a\x00.py", "src/\x00/x.py"])
+def test_nul_byte_in_path_is_patch_error(tmp_path, path):
+    # On Linux Path.resolve raises ValueError for NUL; it must surface as PatchError
+    # (a failed attempt), never as an unexpected crash of the job.
+    _w(tmp_path, "a.py", "x = 1\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path=path, search="x = 1", replace="x = 2")])
+
+
+@pytest.mark.parametrize("path", ["poetry.lock", ".github/CODEOWNERS", "web/yarn.lock"])
+def test_lockfiles_and_github_tree_cannot_be_edited(tmp_path, path):
+    _w(tmp_path, path, "x = 1\n")
+    with pytest.raises(PatchError):
+        _apply(tmp_path, [Edit(path=path, search="x = 1", replace="x = 2")])
