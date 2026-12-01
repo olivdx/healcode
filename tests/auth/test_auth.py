@@ -12,6 +12,8 @@ from healcode.auth.deps import current_user, require_admin
 from healcode.auth.github_oauth import router
 from healcode.auth.tokens import InvalidSession, decode_session_token, issue_session_token
 from healcode.db.models import Role, User
+from healcode.github_app.config import AppConfig, save_app_config
+from healcode.secrets import SecretBox
 
 TOKEN_URL = "https://github.com/login/oauth/access_token"
 
@@ -22,6 +24,7 @@ async def ctx(session_factory, settings):
     app.include_router(router)
     app.state.settings = settings
     app.state.session_factory = session_factory
+    app.state.secret_box = SecretBox(settings.secrets_key)
 
     @app.get("/me")
     async def me(user: User = Depends(current_user)):
@@ -59,7 +62,7 @@ async def test_login_redirects_to_github(ctx):
     loc = r.headers["location"]
     assert loc.startswith("https://github.com/login/oauth/authorize?")
     assert "client_id=test-client-id" in loc
-    assert "read%3Aorg" in loc or "read:org" in loc
+    assert "scope" not in loc
     assert "httponly" in r.headers["set-cookie"].lower()
 
 
@@ -96,7 +99,7 @@ async def test_callback_member_sets_cookie_and_creates_member_user(ctx, session)
     state, _ = await start_login(client)
     r = await client.get("/auth/github/callback", params={"code": "c", "state": state})
     assert r.status_code in (302, 307)
-    assert r.headers["location"] == "/"
+    assert r.headers["location"] == "/app"
     cookies = " ".join(r.headers.get_list("set-cookie")).lower()
     assert "hc_session=" in cookies and "httponly" in cookies and "samesite=lax" in cookies
     assert "secure" not in cookies  # http base url
@@ -182,3 +185,90 @@ def test_token_roundtrip_and_invalid(settings):
     no_exp = jwt.encode({"sub": str(uid)}, settings.jwt_secret, algorithm="HS256")
     with pytest.raises(InvalidSession):
         decode_session_token(no_exp, settings)
+
+
+def _unconfigured(settings):
+    return settings.model_copy(
+        update={
+            "github_app_id": None,
+            "github_app_private_key": None,
+            "github_oauth_client_id": None,
+            "github_oauth_client_secret": None,
+        }
+    )
+
+
+async def test_login_uses_db_app_client_id(ctx, session, settings):
+    client, app = ctx
+    app.state.settings = _unconfigured(settings)
+    await save_app_config(
+        session,
+        app.state.secret_box,
+        AppConfig(
+            app_id=9,
+            slug="hc",
+            owner_login="test-org",
+            client_id="db-client-id",
+            client_secret="db-secret",
+            private_key_pem="pem",
+        ),
+        "whsec",
+    )
+    _, r = await start_login(client)
+    assert "client_id=db-client-id" in r.headers["location"]
+
+
+async def test_login_503_when_unconfigured(ctx, settings):
+    client, app = ctx
+    app.state.settings = _unconfigured(settings)
+    r = await client.get("/auth/github/login")
+    assert r.status_code == 503
+    assert "/setup" in r.text
+    assert "hc_oauth_state" not in r.headers.get("set-cookie", "")
+
+
+async def test_callback_503_when_unconfigured(ctx, settings):
+    client, app = ctx
+    app.state.settings = _unconfigured(settings)
+    r = await client.get("/auth/github/callback", params={"code": "c", "state": "s"})
+    assert r.status_code == 503
+
+
+async def test_login_503_when_stored_config_undecryptable(ctx, session, settings):
+    from cryptography.fernet import Fernet
+
+    client, app = ctx
+    app.state.settings = _unconfigured(settings)
+    other = SecretBox(Fernet.generate_key().decode())
+    await save_app_config(
+        session,
+        other,
+        AppConfig(
+            app_id=9, slug="hc", owner_login="o", client_id="c", client_secret="s",
+            private_key_pem="pem",
+        ),
+        None,
+    )
+    r = await client.get("/auth/github/login")
+    assert r.status_code == 503
+    assert "SECRETS_KEY" in r.text
+
+
+@respx.mock
+async def test_callback_redirects_to_app(ctx):
+    client, _ = ctx
+    mock_github()
+    state, _ = await start_login(client)
+    r = await client.get("/auth/github/callback", params={"code": "c", "state": state})
+    assert r.headers["location"] == "/app"
+
+
+async def test_root_redirects_to_app(session_factory, settings):
+    from healcode.api.app import create_app
+
+    app = create_app(settings, session_factory=session_factory, enqueue=lambda j: None)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://t"
+    ) as c:
+        r = await c.get("/")
+    assert r.status_code == 307 and r.headers["location"] == "/app"

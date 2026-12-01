@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 import httpx
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from healcode.config import Settings
@@ -93,3 +94,13 @@ class ConfiguredGitHubProvider:
 
     async def list_branches(self, installation_id: int, repo_full_name: str) -> list[str]:
         return await (await self._provider())[1].list_branches(installation_id, repo_full_name)
+
+
+async def current_app_config(request: Request) -> AppConfig | None:
+    """Resolve the GitHub App config for this request; None when unconfigured.
+
+    Raises AppConfigError when a stored config cannot be decrypted.
+    """
+    state = request.app.state
+    async with state.session_factory() as session:
+        return await resolve_app_config(session, state.settings, state.secret_box)

@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,9 @@ from healcode.auth.tokens import SESSION_TTL, issue_session_token
 from healcode.config import Settings
 from healcode.db.models import Role, User
 from healcode.db.session import get_session
+from healcode.github_app.config import AppConfig, AppConfigError
+from healcode.github_app.provider import current_app_config
+from healcode.web.templating import render
 
 logger = logging.getLogger(__name__)
 
@@ -41,14 +44,27 @@ async def _client(request: Request):
             yield c
 
 
-@router.get("/login")
-async def login(request: Request) -> RedirectResponse:
+async def _app_config_or_503(request: Request) -> AppConfig | HTMLResponse:
+    try:
+        cfg = await current_app_config(request)
+    except AppConfigError:
+        logger.warning("github app config unusable")
+        return render(request, "auth_unconfigured.html", status_code=503, broken=True)
+    if cfg is None:
+        return render(request, "auth_unconfigured.html", status_code=503, broken=False)
+    return cfg
+
+
+@router.get("/login", response_model=None)
+async def login(request: Request) -> RedirectResponse | HTMLResponse:
     settings: Settings = request.app.state.settings
+    cfg = await _app_config_or_503(request)
+    if isinstance(cfg, HTMLResponse):
+        return cfg
     state = secrets.token_urlsafe(32)
     query = urlencode(
         {
-            "client_id": settings.github_oauth_client_id,
-            "scope": "read:org",
+            "client_id": cfg.client_id,
             "state": state,
             "redirect_uri": f"{settings.public_base_url}/auth/github/callback",
         }
@@ -66,15 +82,15 @@ async def login(request: Request) -> RedirectResponse:
 
 
 async def _fetch_github_identity(
-    request: Request, settings: Settings, code: str
+    request: Request, settings: Settings, cfg: AppConfig, code: str
 ) -> tuple[int, str]:
     async with _client(request) as http:
         try:
             token_resp = await http.post(
                 TOKEN_URL,
                 data={
-                    "client_id": settings.github_oauth_client_id,
-                    "client_secret": settings.github_oauth_client_secret,
+                    "client_id": cfg.client_id,
+                    "client_secret": cfg.client_secret,
                     "code": code,
                     "redirect_uri": f"{settings.public_base_url}/auth/github/callback",
                 },
@@ -103,19 +119,22 @@ async def _fetch_github_identity(
     return int(profile["id"]), str(profile["login"])
 
 
-@router.get("/callback")
+@router.get("/callback", response_model=None)
 async def callback(
     request: Request,
     code: str,
     state: str,
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> RedirectResponse | HTMLResponse:
     settings: Settings = request.app.state.settings
+    cfg = await _app_config_or_503(request)
+    if isinstance(cfg, HTMLResponse):
+        return cfg
     expected = request.cookies.get(STATE_COOKIE)
     if not expected or not hmac.compare_digest(expected, state):
         raise HTTPException(status_code=400, detail="invalid state")
 
-    github_id, login_name = await _fetch_github_identity(request, settings, code)
+    github_id, login_name = await _fetch_github_identity(request, settings, cfg, code)
 
     admins = {name.lower() for name in settings.admin_github_logins}
     role = Role.admin if login_name.lower() in admins else Role.member
@@ -130,7 +149,7 @@ async def callback(
         user.role = role
     await session.commit()
 
-    response = RedirectResponse("/")
+    response = RedirectResponse("/app")
     response.set_cookie(
         SESSION_COOKIE,
         issue_session_token(user.id, settings),
