@@ -1,5 +1,5 @@
 import re
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 
@@ -49,14 +49,41 @@ def safe_join(root: Path, rel: str) -> Path:
     return target
 
 
+def _canonical_parts(rel: str) -> list[str]:
+    parts: list[str] = []
+    for seg in normalize_frame_path(rel).split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return parts
+
+
 def is_denied(rel: str) -> bool:
-    parts = [s for s in normalize_frame_path(rel).split("/") if s]
+    parts = [seg.lower() for seg in _canonical_parts(rel)]
+    parts = [seg.rstrip(". ") or seg for seg in parts]
+    # Alternate data streams / drive-like components are never legitimate.
+    if any(":" in seg for seg in parts):
+        return True
     if ".git" in parts:
         return True
     for i in range(len(parts) - 1):
         if parts[i] == ".github" and parts[i + 1] == "workflows":
             return True
-    for part in parts:
-        if any(fnmatch(part, pat) for pat in _DENIED_PATTERNS):
-            return True
-    return False
+    return any(fnmatchcase(seg, pat) for seg in parts for pat in _DENIED_PATTERNS)
+
+
+class DeniedPathError(UnsafePathError):
+    pass
+
+
+def guarded_path(root: Path, rel: str) -> Path:
+    """safe_join plus the denylist, evaluated on the resolved repo-relative path."""
+    resolved = safe_join(root, rel)
+    rel_resolved = resolved.relative_to(root.resolve()).as_posix()
+    if is_denied(rel_resolved):
+        raise DeniedPathError(f"path is denied: {rel!r}")
+    return resolved

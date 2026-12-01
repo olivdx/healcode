@@ -3,8 +3,10 @@ import os
 import pytest
 
 from healcode.domain.paths import (
+    DeniedPathError,
     UnsafePathError,
     apply_path_mappings,
+    guarded_path,
     is_denied,
     normalize_frame_path,
     safe_join,
@@ -76,6 +78,15 @@ def test_safe_join_rejects_symlink_escape(tmp_path):
         "secrets.yaml",
         "credentials.json",
         "config\\.env.prod",
+        ".github/./workflows/ci.yml",
+        ".github/x/../workflows/ci.yml",
+        ".GIT/config",
+        ".GitHub/Workflows/ci.yml",
+        ".git /config",
+        ".git./config",
+        ".env ",
+        ".env::$DATA",
+        "KEYS/ID_RSA",
     ],
 )
 def test_is_denied(rel):
@@ -85,3 +96,24 @@ def test_is_denied(rel):
 @pytest.mark.parametrize("rel", ["src/app.py", ".github/CODEOWNERS", "environment.py"])
 def test_is_not_denied(rel):
     assert not is_denied(rel)
+
+
+def test_guarded_path_happy_path(tmp_path):
+    assert guarded_path(tmp_path, "src/app.py") == (tmp_path / "src" / "app.py").resolve()
+
+
+def test_guarded_path_rejects_denied_and_escape(tmp_path):
+    with pytest.raises(DeniedPathError):
+        guarded_path(tmp_path, ".github/workflows/ci.yml")
+    with pytest.raises(UnsafePathError):
+        guarded_path(tmp_path, "../x")
+
+
+def test_guarded_path_rejects_symlink_alias_to_denied_dir(tmp_path):
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    try:
+        os.symlink(tmp_path / ".github" / "workflows", tmp_path / "ci", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("cannot create symlink")
+    with pytest.raises(DeniedPathError):
+        guarded_path(tmp_path, "ci/x.yml")
