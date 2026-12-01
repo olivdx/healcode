@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from healcode.api.jobs import router as jobs_router
@@ -11,8 +12,11 @@ from healcode.api.projects import router as projects_router
 from healcode.auth.github_oauth import router as auth_router
 from healcode.config import Settings, get_settings
 from healcode.db.session import make_engine, make_session_factory
+from healcode.github_app.provider import ConfiguredGitHubProvider
+from healcode.github_app.routes import router as github_router
 from healcode.ingest.routes import router as ingest_router
 from healcode.logging import configure_logging
+from healcode.secrets import SecretBox
 
 
 async def _default_enqueue(job_id: UUID) -> None:
@@ -34,10 +38,14 @@ def create_app(
         session_factory = make_session_factory(make_engine(settings.database_url))
 
     uses_default_enqueue = enqueue is None
+    http = httpx.AsyncClient(timeout=10.0)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        yield
+        try:
+            yield
+        finally:
+            await http.aclose()
         if uses_default_enqueue:
             from healcode.worker.arq_app import close_enqueue_pool
 
@@ -47,6 +55,9 @@ def create_app(
     app.state.settings = settings
     app.state.session_factory = session_factory
     app.state.enqueue = enqueue or _default_enqueue
+    app.state.http = http
+    app.state.secret_box = SecretBox(settings.secrets_key)
+    app.state.github = ConfiguredGitHubProvider(session_factory, settings, http)
 
     app.add_middleware(
         CORSMiddleware,
@@ -61,6 +72,7 @@ def create_app(
         return {"status": "ok"}
 
     app.include_router(auth_router)
+    app.include_router(github_router)
     app.include_router(ingest_router)
     app.include_router(projects_router)
     app.include_router(jobs_router)

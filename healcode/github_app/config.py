@@ -29,7 +29,12 @@ def _bytes(value: bytes | memoryview) -> bytes:
 
 
 async def save_app_config(
-    session: AsyncSession, box: SecretBox, cfg: AppConfig, webhook_secret: str | None
+    session: AsyncSession,
+    box: SecretBox,
+    cfg: AppConfig,
+    webhook_secret: str | None,
+    *,
+    overwrite: bool = True,
 ) -> None:
     if not cfg.slug or not cfg.owner_login:
         raise ValueError("slug and owner_login are required to store a github app config")
@@ -37,6 +42,8 @@ async def save_app_config(
     if row is None:
         row = GitHubAppRecord(id=1)
         session.add(row)
+    elif not overwrite:
+        raise AppConfigError("github app is already configured")
     row.app_id = cfg.app_id
     row.slug = cfg.slug
     row.owner_login = cfg.owner_login
