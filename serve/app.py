@@ -19,7 +19,6 @@ from .queue_manager import QueueManager
 from .task_processor import TaskProcessor
 from .database import (
     create_repositorie,
-    fetchdata,
     get_local_path_by_id,
     get_or_create_user,
     get_repo_by_id,
@@ -212,7 +211,6 @@ def get_queue_manager() -> QueueManager:
 
 @app.get("/", tags=["Health"])
 async def root():
-    fetchdata()
     """Root endpoint"""
     return api_response({"app": "Code Fix Service API", "version": "1.0.0"})
 

@@ -6,16 +6,7 @@ load_dotenv()
 
 url: str | None = os.getenv("SUPABASE_URL")
 key: str | None = os.getenv("SUPABASE_KEY")
-print(url, key)
 supabase: Client = create_client(url, key)
-
-def fetchdata():
-    response = (
-        supabase.table("users")
-        .select("*")
-        .execute()
-    )
-    print(response.data)
 
 def get_or_create_user(provider_id: str, name: str):
     try:
