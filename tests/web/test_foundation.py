@@ -234,3 +234,16 @@ async def test_error_page_survives_db_failure_in_user_lookup(ctx):
     r = await ctx.client.post("/app/logout")
     assert r.status_code == 403
     assert "text/html" in r.headers["content-type"]
+
+
+async def test_multiple_cookie_header_fields_cannot_hide_session_from_csrf(ctx):
+    session = f"hc_session={ctx.admin_session}"
+    r = await ctx.client.post(
+        "/projects", json=NEW, headers=[("cookie", session), ("cookie", "x=y")]
+    )
+    assert r.status_code == 403
+    # Auth only sees the first Cookie field, so the swapped order is simply unauthenticated.
+    r = await ctx.client.post(
+        "/projects", json=NEW, headers=[("cookie", "x=y"), ("cookie", session)]
+    )
+    assert r.status_code == 401

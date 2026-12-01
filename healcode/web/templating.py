@@ -33,7 +33,7 @@ async def _session_user(request: Request, session_token: str | None) -> User | N
         async with factory() as session:
             return await session.get(User, user_id)
     except Exception:  # error pages must still render when the DB is unavailable
-        logger.warning("could not resolve session user for page rendering")
+        logger.warning("could not resolve session user for page rendering", exc_info=True)
         return None
 
 

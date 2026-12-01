@@ -10,7 +10,6 @@ import hmac
 import json
 
 from fastapi import Request
-from starlette.requests import cookie_parser
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from healcode.auth.deps import SESSION_COOKIE
@@ -73,13 +72,15 @@ class CookieApiCsrfMiddleware:
         if scope["type"] != "http" or scope["method"] in SAFE_METHODS or _is_exempt(scope["path"]):
             await self.app(scope, receive, send)
             return
-        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        session_token = cookie_parser(headers.get("cookie", "")).get(SESSION_COOKIE)
+        # Same Request/Headers objects auth uses, so header selection (first cookie field)
+        # cannot differ between this check and authentication.
+        request = Request(scope)
+        session_token = request.cookies.get(SESSION_COOKIE)
         if session_token is None:  # pure Bearer / unauthenticated: nothing for a browser to ride
             await self.app(scope, receive, send)
             return
         settings: Settings = scope["app"].state.settings
-        if _matches(headers.get(CSRF_HEADER.lower()), session_token, settings):
+        if _matches(request.headers.get(CSRF_HEADER), session_token, settings):
             await self.app(scope, receive, send)
             return
         body = json.dumps({"detail": "invalid csrf token"}).encode()
