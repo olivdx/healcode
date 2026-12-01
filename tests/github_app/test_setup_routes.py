@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 from healcode.api.app import create_app
 from healcode.auth.deps import SESSION_COOKIE
 from healcode.auth.tokens import issue_session_token
+from healcode.web.csrf import csrf_token_for
 from healcode.db.models import GitHubInstallation, Role, User
 from healcode.github_app.manifest import build_manifest
 from healcode.gitops.provider import ProviderError
@@ -137,7 +138,7 @@ async def test_setup_token_sets_cookie_and_shows_manifest_form(ctx):
     assert "httponly" in r.headers["set-cookie"].lower()
     page = await client.get("/setup")
     assert page.status_code == 200
-    assert "<script" not in page.text
+    assert not re.search(r"<script(?![^>]*src=)", page.text)  # no inline script
     assert (
         'action="https://github.com/organizations/test-org/settings/apps/new?state='
         in page.text
@@ -376,7 +377,8 @@ async def test_sync_marks_missing_installations_suspended(ctx, session_factory):
             )
         await s.commit()
     fake.listed = [_inst(2), _inst(3, suspended_at="2026-01-01T00:00:00Z")]
-    r = await client.post("/github/installations/sync")
+    csrf = csrf_token_for(client.cookies.get(SESSION_COOKIE), app.state.settings)
+    r = await client.post("/github/installations/sync", headers={"X-CSRF-Token": csrf})
     assert r.status_code == 200
     by_id = {i["id"]: i for i in (await client.get("/github/installations")).json()}
     assert by_id[1]["suspended"] is True

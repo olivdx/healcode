@@ -2,9 +2,10 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from uuid import UUID
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,7 +19,12 @@ from healcode.github_app.provider import ConfiguredGitHubProvider
 from healcode.github_app.routes import router as github_router
 from healcode.ingest.routes import router as ingest_router
 from healcode.logging import configure_logging
+from healcode.github_app.config import AppConfigError
 from healcode.secrets import SecretBox
+from healcode.web.csrf import CookieApiCsrfMiddleware
+from healcode.web.deps import UiError, UiRedirect
+from healcode.web.routes import router as web_router
+from healcode.web.templating import STATIC_DIR, render
 
 
 async def _default_enqueue(job_id: UUID) -> None:
@@ -69,6 +75,40 @@ def create_app(
         allow_headers=["*"],
     )
 
+    app.add_middleware(CookieApiCsrfMiddleware)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next) -> Response:
+        response = await call_next(request)
+        if response.headers.get("content-type", "").startswith("text/html"):
+            # form-action is not covered by default-src; the setup manifest form must be
+            # able to POST to github.com.
+            response.headers["Content-Security-Policy"] = "default-src 'self'"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "same-origin"
+        return response
+
+    @app.exception_handler(UiRedirect)
+    async def ui_redirect_handler(_: Request, exc: UiRedirect) -> RedirectResponse:
+        return RedirectResponse(exc.location, status_code=303)
+
+    @app.exception_handler(UiError)
+    async def ui_error_handler(request: Request, exc: UiError) -> Response:
+        return render(request, "error.html", status_code=exc.status_code, message=exc.message)
+
+    @app.exception_handler(AppConfigError)
+    async def app_config_error_handler(request: Request, _: AppConfigError) -> Response:
+        if request.url.path == "/app" or request.url.path.startswith("/app/"):
+            return render(
+                request,
+                "error.html",
+                status_code=503,
+                message="Cấu hình GitHub App hiện không khả dụng.",
+            )
+        return JSONResponse(status_code=503, content={"detail": "github app config unavailable"})
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -77,6 +117,7 @@ def create_app(
     async def root() -> RedirectResponse:
         return RedirectResponse("/app", status_code=307)
 
+    app.include_router(web_router)
     app.include_router(auth_router)
     app.include_router(github_router)
     app.include_router(ingest_router)

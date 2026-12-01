@@ -1,19 +1,10 @@
-<!doctype html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HealCode</title>
-</head>
-<body>
-  <main>
-    {% if broken %}
-    <h1>Lỗi cấu hình</h1>
-    <p>Cấu hình GitHub App không giải mã được — kiểm tra SECRETS_KEY.</p>
-    {% else %}
-    <h1>Chưa cấu hình</h1>
-    <p>GitHub App chưa được cấu hình — mở <a href="/setup">/setup</a>.</p>
-    {% endif %}
-  </main>
-</body>
-</html>
+{% extends "base.html" %}
+{% block content %}
+{% if broken %}
+<h1>Lỗi cấu hình</h1>
+<p>Cấu hình GitHub App không giải mã được — kiểm tra SECRETS_KEY.</p>
+{% else %}
+<h1>Chưa cấu hình</h1>
+<p>GitHub App chưa được cấu hình — mở <a href="/setup">/setup</a>.</p>
+{% endif %}
+{% endblock %}
