@@ -84,11 +84,13 @@ HealCode v2 nhận lỗi runtime qua HTTP, nhờ LLM đề xuất bản vá, r�
    ```
    Trả về `202` cùng `job_id`; theo dõi bằng `GET /jobs/<job_id>` cho tới khi `state` là `PR_OPENED`.
 
+Lưu ý: ngoài docker compose, worker đọc `REDIS_URL` từ biến môi trường của tiến trình (không đọc từ `.env`); và `POSTGRES_PASSWORD` phải an toàn khi nhúng vào URL (chỉ chữ/số, không có `@ : / ?`).
+
 ## Quick Start
 
 ### Prerequisites
 
-- Python 3.8+
+- Python 3.11+
 - Poetry (for dependency management)
 - Docker & Docker Compose
 - Git

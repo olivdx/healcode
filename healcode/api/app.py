@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -30,7 +31,17 @@ def create_app(
     if session_factory is None:
         session_factory = make_session_factory(make_engine(settings.database_url))
 
-    app = FastAPI(title="HealCode")
+    uses_default_enqueue = enqueue is None
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        if uses_default_enqueue:
+            from healcode.worker.arq_app import close_enqueue_pool
+
+            await close_enqueue_pool()
+
+    app = FastAPI(title="HealCode", lifespan=lifespan)
     app.state.settings = settings
     app.state.session_factory = session_factory
     app.state.enqueue = enqueue or _default_enqueue

@@ -9,7 +9,7 @@ ENV PYTHONUNBUFFERED=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install poetry
+    && pip install poetry==2.4.1
 
 WORKDIR /app
 

@@ -60,6 +60,7 @@ PR_LABELS = ["healcode:unverified"]
 UNVERIFIED_LINE = "⚠️ Chưa được kiểm chứng bằng cách chạy code"
 NO_FRAMES_REASON = "no in-app frames found in repository"
 CANCELLED_REASON = "cancelled or timed out"
+DEFERRED_TOO_LONG_REASON = "project busy: deferred too long"
 CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
 
@@ -177,6 +178,43 @@ async def run_fix_job(job_id: UUID, deps: WorkerDeps) -> JobState:
             await deps.locker.release(lock_key)
         except Exception:
             logger.exception("failed to release lock %s", lock_key)
+
+
+async def give_up_deferred_job(
+    job_id: UUID, session_factory: async_sessionmaker[AsyncSession]
+) -> bool:
+    """Cancel a job that stayed QUEUED because its project was busy for too long.
+
+    Conditional updates only: QUEUED -> CANCELLED, then its group fixing -> open.
+    Returns True if the job was cancelled by this call.
+    """
+    async with session_factory() as s:
+        job = await s.get(FixJob, job_id)
+        if job is None:
+            return False
+        group_id = job.group_id
+        res = await s.execute(
+            update(FixJob)
+            .where(FixJob.id == job_id, FixJob.state == JobState.QUEUED)
+            .values(
+                state=JobState.CANCELLED,
+                failure_reason=DEFERRED_TOO_LONG_REASON,
+                finished_at=_now(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if res.rowcount != 1:
+            await s.rollback()
+            return False
+        await s.execute(
+            update(ErrorGroup)
+            .where(ErrorGroup.id == group_id, ErrorGroup.status == GroupStatus.fixing)
+            .values(status=GroupStatus.open)
+            .execution_options(synchronize_session=False)
+        )
+        await s.commit()
+    logger.warning("job %s cancelled: %s", job_id, DEFERRED_TOO_LONG_REASON)
+    return True
 
 
 # -- pipeline ----------------------------------------------------------------
