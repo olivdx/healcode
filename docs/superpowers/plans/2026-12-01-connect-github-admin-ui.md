@@ -10,7 +10,7 @@
 
 **Tech Stack:** FastAPI, Jinja2, HTMX 2 + Pico CSS (vendored), SQLAlchemy/Alembic, cryptography (Fernet), httpx + respx, pytest.
 
-**Spec:** [architecture/connect-github-and-admin-ui.md](../../../architecture/connect-github-and-admin-ui.md). Đọc kèm [autofix-v2-architecture.md](../../../architecture/autofix-v2-architecture.md) để có bối cảnh.
+**Spec:** [architecture/README.md](../../../architecture/README.md). Đọc kèm [architecture/README.md](../../../architecture/README.md) để có bối cảnh.
 
 ## Global Constraints
 

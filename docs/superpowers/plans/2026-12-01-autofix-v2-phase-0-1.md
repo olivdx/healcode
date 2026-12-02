@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11+, FastAPI, SQLAlchemy 2 (async) + Alembic, Postgres (Supabase được) / SQLite (test), Redis + arq, httpx, git CLI, LangChain `init_chat_model` (provider cấu hình qua env), tree-sitter, pytest + pytest-asyncio + respx.
 
-**Spec:** [architecture/autofix-v2-architecture.md](../../../architecture/autofix-v2-architecture.md). Plan này chỉ gồm Giai đoạn 0 và 1; Sentry (giai đoạn 2) là plan riêng.
+**Spec:** [architecture/README.md](../../../architecture/README.md). Plan này chỉ gồm Giai đoạn 0 và 1; Sentry (giai đoạn 2) là plan riêng.
 
 ## Global Constraints
 

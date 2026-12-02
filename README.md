@@ -73,7 +73,7 @@ healcode/
 ├── healcode/        # HealCode v2: API, ingest, worker, gitops, fixer
 ├── migrations/      # Alembic migrations
 ├── ai/ editor/ indexer/   # module dùng chung / sẽ tái sử dụng ở giai đoạn sau
-├── architecture/    # tài liệu kiến trúc (lịch sử)
+├── architecture/    # tài liệu kiến trúc (tiếng Anh): xem architecture/README.md
 ├── docker/          # healcode.Dockerfile
 ├── tests/           # bộ test
 └── docker-compose.yml

@@ -1,0 +1,124 @@
+# Flows
+
+## 1. First-time setup (GitHub App via manifest)
+
+An admin creates the GitHub App from the browser; nobody copies App IDs or private keys by hand.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant H as HealCode
+    participant G as GitHub
+
+    A->>H: GET /setup, submit SETUP_TOKEN
+    H-->>A: Form that posts the App manifest (state cookie)
+    A->>G: POST /organizations/{org}/settings/apps/new
+    G->>H: redirect /setup/github/callback?code&state
+    H->>G: POST /app-manifests/{code}/conversions
+    G-->>H: app id, slug, client id/secret, private key
+    H->>H: Store config encrypted (SECRETS_KEY); /setup closes
+    H-->>A: redirect to the App's install page
+    A->>G: Install on selected repositories
+    G->>H: redirect /github/installed?installation_id
+    H->>G: Verify installation with the App JWT (must belong to ALLOWED_GITHUB_ORG)
+    H-->>A: "Installed" page → /app/login
+```
+
+- The manifest requests `contents: write`, `pull_requests: write`, `issues: write` (labels), `metadata: read` and `members: read`, and declares **no webhook**.
+- After setup, the API and the worker read the App config from the database at runtime; the worker does not need a restart.
+- Environment variables `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` remain a legacy fallback when the database holds no App.
+
+## 2. Login
+
+`/auth/github/login` → GitHub OAuth (the App's own client credentials, `scope=read:org`) → `/auth/github/callback`. The user must be an **active member** of `ALLOWED_GITHUB_ORG`; logins listed in `ADMIN_GITHUB_LOGINS` get the `admin` role, everyone else `member`. The session is a 12-hour HS256 JWT in the `hc_session` cookie.
+
+## 3. Error → draft pull request
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Your application
+    participant API as Ingest (API)
+    participant DB as Postgres
+    participant Q as Redis / arq
+    participant W as Worker
+    participant LLM as LLM provider
+    participant GH as GitHub
+
+    App->>API: POST /ingest/generic/{project} (Bearer ingest key)
+    API->>DB: Upsert error group (fingerprint), store event
+    alt active job / PR open / ignored / cooldown / budget
+        API-->>App: 200 {"status":"skipped","reason":...}
+    else
+        API->>DB: Create job (QUEUED), group → fixing
+        API->>Q: enqueue fix:{job_id}
+        API-->>App: 202 {"status":"queued","job_id":...}
+    end
+
+    Q->>W: fix_job(job_id)
+    W->>W: Acquire project lock (else defer 30s)
+    W->>GH: Installation token
+    W->>W: Fetch mirror, add worktree from origin/{base_branch}
+    W->>W: Map frames to repo files (in-app, existing, allowed)
+    loop up to max_attempts
+        W->>W: Build context (±40 lines per frame, ≤60k chars)
+        W->>LLM: Prompt → JSON {root_cause, summary, edits[]}
+        W->>W: Apply edits (guarded paths, limits) + syntax check
+        Note over W: Invalid output, patch or syntax error → reset worktree, retry with the error as feedback
+    end
+    W->>GH: Push healcode/err-{id}-{job}
+    W->>GH: Open draft PR + label healcode:unverified
+    W->>DB: Job PR_OPENED, group pr_open
+```
+
+### Ingest rules
+
+| Check | Result |
+|---|---|
+| Body > 256 KB | 413 |
+| Wrong or missing ingest key | 401 |
+| Group has an active job, an open PR or a pushed branch | `skipped / in_progress` |
+| Group is `ignored` | `skipped / ignored` |
+| Last job `FAILED`/`NEEDS_HUMAN` within `cooldown_hours` | `skipped / cooldown` |
+| Non-cancelled jobs in the last 24 h ≥ `max_jobs_per_day` | `skipped / budget` |
+| Queue unavailable | job `CANCELLED`, group reopened, **503** so the sender retries |
+
+The **fingerprint** groups repeated errors: a client-supplied `fingerprint` is hashed (SHA-256, 32 hex chars); otherwise it is computed from the exception type plus the last three in-app frames (`file:function`).
+
+Members can bypass cooldown and budget with **Fix now** / **Retry** in the UI (still one active job per group).
+
+## 4. Job state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED
+    QUEUED --> PREPARING: worker picks it up
+    PREPARING --> ANALYZING: worktree ready
+    ANALYZING --> PATCHING: in-app frames found
+    ANALYZING --> NEEDS_HUMAN: no in-app frame exists in the repo
+    PATCHING --> PUSHING: valid patch
+    PATCHING --> NEEDS_HUMAN: all attempts failed
+    PATCHING --> QUEUED: LLM rate-limited / overloaded / timed out (deferred)
+    PUSHING --> PR_OPENED: mode = pr
+    PUSHING --> BRANCH_PUSHED: mode = branch_only
+    QUEUED --> CANCELLED: user cancels
+    PREPARING --> FAILED: e.g. base branch missing
+    PATCHING --> FAILED: unexpected error, cancellation, worker interrupted
+    PUSHING --> FAILED: push or PR creation failed
+```
+
+Every transition is a **conditional UPDATE** (`WHERE state = <expected>`), so a concurrent cancel or a second worker can never be overwritten silently. A partial unique index guarantees **at most one active job per error group**.
+
+## 5. Retries, deferrals and recovery
+
+| Situation | Behaviour |
+|---|---|
+| Project locked by another job | arq `Retry(defer=30s)`; job stays `QUEUED`. |
+| LLM 429 / 503 / 529 / timeout | Job → `QUEUED`, no attempt consumed, `Retry(defer=…)` using the provider's suggested delay, clamped to 10–600 s (default 60 s). |
+| Still deferred at arq try 80 | Job `CANCELLED` ("deferred too long"), group reopened. |
+| Worker cancelled (shutdown, arq `job_timeout` 1800 s) | Job `FAILED` "cancelled or timed out" (shielded update, 10 s cap). |
+| Worker died hard mid-job | On arq's next try the job is marked `FAILED` "worker interrupted" and its worktree removed. |
+| Patch/proposal/syntax error | Counts as an attempt; worktree reset; error fed back to the LLM; after `max_attempts` → `NEEDS_HUMAN`. |
+
+LLM client libraries are configured with **retries disabled** (LangChain, the Google client, Anthropic and OpenAI SDKs), so one call sends exactly one request and HealCode alone decides when to retry.
