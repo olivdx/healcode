@@ -53,7 +53,7 @@ sequenceDiagram
   - `callback_urls`: `{base}/auth/github/callback` (đăng nhập);
   - `setup_url`: `{base}/github/installed` (có `setup_on_update: true`);
   - `redirect_url`: `{base}/setup/github/callback`;
-  - webhook `active: false`.
+  - không khai báo webhook (`hook_attributes`): GitHub từ chối URL webhook không truy cập được từ Internet (vd `localhost`) kể cả khi `active: false`.
 - **Tương thích ngược:** nếu DB chưa có cấu hình nhưng env có đủ `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` thì dùng env, coi như app tạo tay. Các biến này trở thành **tuỳ chọn**.
 
 ## 3. Đăng nhập

@@ -17,7 +17,7 @@
 - Single-tenant; vai trò `admin` | `member`. App GitHub thuộc org `ALLOWED_GITHUB_ORG`.
 - `SECRETS_KEY` bắt buộc, là Fernet key hợp lệ; thiếu hoặc sai thì app không khởi động. `SETUP_TOKEN` tuỳ chọn, nếu có thì ≥ 32 ký tự. Không có `SETUP_TOKEN` thì `/setup` trả 404.
 - `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` trở thành **tuỳ chọn**. Thứ tự lấy cấu hình: DB trước, rồi env (chỉ khi env có đủ cả 4 biến), không có thì coi là chưa cấu hình.
-- Quyền trong manifest, giữ nguyên văn: `contents: write`, `pull_requests: write`, `issues: write`, `metadata: read`, `members: read`. Webhook `active: false`. App `public: false`.
+- Quyền trong manifest, giữ nguyên văn: `contents: write`, `pull_requests: write`, `issues: write`, `metadata: read`, `members: read`. Không khai báo webhook (`hook_attributes`). App `public: false`.
 - Secret (client secret, private key, webhook secret) không bao giờ xuất hiện trong HTML, log, JSON response hay exception message.
 - UI nằm dưới `/app`. `/` redirect về `/app`. Truy cập UI khi chưa đăng nhập thì redirect `/app/login`.
 - Jinja autoescape bật. Cấm `|safe` trên dữ liệu không do HealCode sinh. Mọi response UI có header `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`; HTMX phải chạy được dưới CSP này (`htmx.config.includeIndicatorStyles = false` qua `<meta name="htmx-config">`, không dùng inline script hay style).

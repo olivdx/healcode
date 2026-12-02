@@ -165,7 +165,8 @@ async def test_manifest_contains_exact_permissions_and_urls(ctx):
         "members": "read",
     }
     assert manifest["public"] is False
-    assert manifest["hook_attributes"]["active"] is False
+    # GitHub rejects unreachable hook URLs (localhost) even when inactive.
+    assert "hook_attributes" not in manifest
     assert manifest["redirect_url"] == "http://localhost:8000/setup/github/callback"
     assert manifest["callback_urls"] == ["http://localhost:8000/auth/github/callback"]
     assert manifest["setup_url"] == "http://localhost:8000/github/installed"

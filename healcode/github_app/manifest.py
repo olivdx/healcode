@@ -18,7 +18,8 @@ def build_manifest(settings: Settings) -> dict:
     return {
         "name": f"HealCode {settings.allowed_github_org}"[:34],
         "url": base,
-        "hook_attributes": {"url": f"{base}/github/webhook", "active": False},
+        # No hook_attributes: HealCode doesn't consume webhooks yet, and GitHub rejects
+        # any hook URL it can't reach (e.g. http://localhost) even when inactive.
         "redirect_url": f"{base}/setup/github/callback",
         "callback_urls": [f"{base}/auth/github/callback"],
         "setup_url": f"{base}/github/installed",
