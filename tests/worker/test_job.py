@@ -15,11 +15,13 @@ from healcode.db.models import (
     ProjectMode,
 )
 from healcode.domain.error_event import ErrorEvent, Frame
+from healcode.fixer.llm import LLMTemporarilyUnavailable
 from healcode.worker.job import (
     Deferred,
     InMemoryLocker,
     RedisLocker,
     WorkerDeps,
+    llm_defer_delay,
     run_fix_job,
 )
 
@@ -725,3 +727,92 @@ async def test_fail_interrupted_job_removes_dead_worktree(session_factory, make_
     assert path.exists()
     assert await fail_interrupted_job(job_id, deps) is True
     assert not path.exists()
+
+
+# -- LLM temporarily unavailable -> deferral ---------------------------------------
+
+
+def _rate_limited(retry_after=45):
+    return LLMTemporarilyUnavailable(
+        retry_after, "rate limited (ResourceExhausted: 429 quota)", "rate limited"
+    )
+
+
+async def test_llm_unavailable_defers_job_without_consuming_attempt(
+    session_factory, make_deps, caplog
+):
+    job_id, group = await _seed(session_factory)
+    deps = make_deps([_rate_limited(45)])
+
+    with caplog.at_level("INFO", logger="healcode.worker.job"):
+        with pytest.raises(Deferred) as ei:
+            await run_fix_job(job_id, deps)
+
+    assert ei.value.delay_s == 45
+    assert ei.value.reason == "LLM unavailable: deferred too long (rate limited)"
+    job, grp, attempts = await _load(session_factory, job_id)
+    assert job.state == JobState.QUEUED
+    assert job.attempts == 0 and attempts == []
+    assert job.failure_reason is None and job.finished_at is None
+    assert grp.status == GroupStatus.fixing
+    assert not _worktree(deps, job_id).exists()
+    assert await deps.locker.acquire(f"project:{group.project_id}", 60)
+    await deps.locker.release(f"project:{group.project_id}")
+    msgs = [r.getMessage() for r in caplog.records if r.name == "healcode.worker.job"]
+    assert any("LLM temporarily unavailable, retry in 45s" in m and "rate limited" in m for m in msgs)
+    assert not any("return sum(xs)" in m for m in msgs)  # the prompt is never logged
+
+    # The next try (LLM back) runs the full pipeline to a PR.
+    deps.llm = type(deps.llm)([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, grp, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 1 and [a.n for a in attempts] == [1]
+    assert job.failure_reason is None and grp.status == GroupStatus.pr_open
+
+
+async def test_llm_unavailable_after_failed_attempt_resumes_budget(session_factory, make_deps):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([BAD_SEARCH, _rate_limited(None)])
+
+    with pytest.raises(Deferred) as ei:
+        await run_fix_job(job_id, deps)
+    assert ei.value.delay_s == 60
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.state == JobState.QUEUED and job.attempts == 1 and len(attempts) == 1
+
+    # Resumes at attempt 2 with the previous error fed back; budget (3) is shared.
+    deps.llm = type(deps.llm)([SYNTAX_ERROR, BAD_SEARCH, GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.NEEDS_HUMAN
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 3 and [a.n for a in attempts] == [1, 2, 3]
+    assert len(deps.llm.prompts) == 2  # only attempts 2 and 3 were left
+    assert "search text not found" in deps.llm.prompts[0]
+
+
+async def test_llm_unavailable_on_changed_job_does_not_defer(
+    session_factory, make_deps, monkeypatch
+):
+    job_id, _ = await _seed(session_factory)
+
+    class CancelThenUnavailable:
+        prompts: list[str] = []
+
+        async def complete(self, prompt):
+            async with session_factory() as s:
+                await s.execute(
+                    update(FixJob).where(FixJob.id == job_id).values(state=JobState.CANCELLED)
+                )
+                await s.commit()
+            raise _rate_limited(30)
+
+    deps = make_deps([])
+    deps.llm = CancelThenUnavailable()
+    assert await run_fix_job(job_id, deps) == JobState.CANCELLED
+    assert not _worktree(deps, job_id).exists()
+
+
+@pytest.mark.parametrize(
+    "retry_after, delay", [(5, 10), (9.9, 10), (45.4, 45), (9999, 600), (None, 60), (0, 10)]
+)
+def test_llm_defer_delay_is_clamped(retry_after, delay):
+    assert llm_defer_delay(retry_after) == delay

@@ -285,3 +285,38 @@ async def test_job_fails_cleanly_when_stored_app_config_undecryptable(
     async with session_factory() as s:
         job = await s.get(FixJob, jid)
         assert job.failure_reason == "github app config cannot be decrypted; check SECRETS_KEY"
+
+
+async def test_fix_job_maps_deferred_delay_to_retry(monkeypatch):
+    async def fake_run(job_id, deps):
+        raise Deferred(
+            "llm", delay_s=45, reason="LLM unavailable: deferred too long (rate limited)"
+        )
+
+    monkeypatch.setattr(arq_app, "run_fix_job", fake_run)
+    with pytest.raises(Retry) as ei:
+        await arq_app.fix_job({"deps": None}, str(uuid.uuid4()))
+    assert ei.value.defer_score == 45 * 1000
+
+
+async def test_last_try_llm_deferral_gives_up_with_llm_reason(monkeypatch, session_factory):
+    from types import SimpleNamespace
+
+    from healcode.db.models import ErrorGroup, FixJob, GroupStatus
+
+    jid, gid = await _seed_job(session_factory, JobState.QUEUED)
+
+    async def fake_run(job_id, deps):
+        raise Deferred(
+            "llm", delay_s=60, reason="LLM unavailable: deferred too long (rate limited)"
+        )
+
+    monkeypatch.setattr(arq_app, "run_fix_job", fake_run)
+    deps = SimpleNamespace(session_factory=session_factory)
+    out = await arq_app.fix_job({"deps": deps, "job_try": 80}, str(jid))
+    assert out == "CANCELLED"
+    async with session_factory() as s:
+        job = await s.get(FixJob, jid)
+        assert job.state == JobState.CANCELLED
+        assert job.failure_reason == "LLM unavailable: deferred too long (rate limited)"
+        assert (await s.get(ErrorGroup, gid)).status == GroupStatus.open

@@ -65,12 +65,14 @@ async def fix_job(ctx: dict[str, Any], job_id: str) -> str:
             return JobState.FAILED.value
     try:
         state = await run_fix_job(UUID(job_id), ctx["deps"])
-    except Deferred:
+    except Deferred as exc:
         if ctx.get("job_try", 1) >= WorkerSettings.max_tries:
             # Out of tries: arq would drop the job and leave the DB row QUEUED forever.
-            await give_up_deferred_job(UUID(job_id), ctx["deps"].session_factory)
+            await give_up_deferred_job(
+                UUID(job_id), ctx["deps"].session_factory, exc.reason
+            )
             return JobState.CANCELLED.value
-        raise Retry(defer=DEFER_S)
+        raise Retry(defer=exc.delay_s if exc.delay_s is not None else DEFER_S)
     return state.value
 
 
@@ -110,5 +112,6 @@ class WorkerSettings:
     )
     max_jobs = 4
     job_timeout = JOB_TIMEOUT_S
-    # Deferrals (project locked) count as tries: 80 x 30s = 40 min > the 32 min lock TTL.
+    # Deferrals count as tries. Project locked: 80 x 30s = 40 min > the 32 min lock TTL.
+    # LLM rate limited/overloaded: each deferral waits 10-600s (default 60s).
     max_tries = 80

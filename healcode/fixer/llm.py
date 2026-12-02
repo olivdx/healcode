@@ -128,11 +128,240 @@ def _content_to_text(content) -> str:
     return str(content)
 
 
+# -- transient provider errors ---------------------------------------------------
+
+
+class LLMTemporarilyUnavailable(Exception):
+    """The provider is rate limited, overloaded or timed out: try again later.
+
+    ``reason`` is short and safe to log/store (no keys, at most the first line of the
+    provider message, <= 200 chars). ``kind`` is a generic label: ``"rate limited"``,
+    ``"provider overloaded"`` or ``"timed out"``.
+    """
+
+    def __init__(
+        self, retry_after_s: float | None, reason: str, kind: str = "unavailable"
+    ) -> None:
+        super().__init__(reason)
+        self.retry_after_s = retry_after_s
+        self.reason = reason
+        self.kind = kind
+
+
+RATE_LIMITED = "rate limited"
+OVERLOADED = "provider overloaded"
+TIMED_OUT = "timed out"
+_MAX_LLM_REASON = 200
+
+_RATE_NAMES = frozenset({"ResourceExhausted", "TooManyRequests", "RateLimitError"})
+_OVERLOAD_NAMES = frozenset({"ServiceUnavailable", "OverloadedError"})
+_TIMEOUT_NAMES = frozenset({"APITimeoutError", "DeadlineExceeded"})
+_STATUS_KIND = {429: RATE_LIMITED, 503: OVERLOADED, 529: OVERLOADED}
+_STATUS_TEXT_KIND = {
+    "RESOURCE_EXHAUSTED": RATE_LIMITED,
+    "RATE_LIMIT_ERROR": RATE_LIMITED,
+    "UNAVAILABLE": OVERLOADED,
+    "OVERLOADED_ERROR": OVERLOADED,
+    "DEADLINE_EXCEEDED": TIMED_OUT,
+}
+
+_RETRY_IN_RE = re.compile(r"retry in\s+(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
+_RETRY_DELAY_RE = re.compile(
+    r"retry_delay\s*\{\s*seconds:\s*(\d+)(?:\s+nanos:\s*(\d+))?", re.IGNORECASE
+)
+_SECRET_RES = (
+    re.compile(r"AIza[0-9A-Za-z_\-]{10,}"),
+    re.compile(r"sk-[0-9A-Za-z_\-]{8,}"),
+    re.compile(r"(?i)(?<=bearer )\S+"),
+    re.compile(r"(?i)(?<=key=)[^\s&,;]+"),
+)
+
+
+def _status_kind(value: object) -> str | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return _STATUS_KIND.get(value)
+    name = getattr(value, "name", value)  # grpc.StatusCode and similar enums
+    if isinstance(name, str):
+        return _STATUS_TEXT_KIND.get(name.strip().upper())
+    return None
+
+
+def _kind_of(exc: BaseException) -> str | None:
+    if isinstance(exc, TimeoutError):  # includes asyncio.TimeoutError
+        return TIMED_OUT
+    names = {cls.__name__ for cls in type(exc).__mro__}
+    if names & _RATE_NAMES:
+        return RATE_LIMITED
+    if names & _OVERLOAD_NAMES:
+        return OVERLOADED
+    if names & _TIMEOUT_NAMES:
+        return TIMED_OUT
+    for attr in ("status_code", "code", "status"):
+        try:
+            value = getattr(exc, attr, None)
+            if callable(value):  # grpc RpcError.code()
+                value = value()
+        except Exception:
+            continue
+        kind = _status_kind(value)
+        if kind is not None:
+            return kind
+    return None
+
+
+def _chain(exc: BaseException, limit: int = 10) -> list[BaseException]:
+    out: list[BaseException] = []
+    todo = [exc]
+    while todo and len(out) < limit:
+        e = todo.pop(0)
+        if any(e is seen for seen in out):
+            continue
+        out.append(e)
+        todo.extend(x for x in (e.__cause__, e.__context__) if x is not None)
+    return out
+
+
+def _header_retry_after(exc: BaseException) -> float | None:
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("retry-after")
+        if raw is None:
+            raw = headers.get("Retry-After")
+        return max(0.0, float(raw)) if raw is not None else None
+    except (AttributeError, TypeError, ValueError):
+        return None  # HTTP-date form: not worth parsing
+
+
+def parse_retry_after(text: str) -> float | None:
+    """Seconds suggested by a provider message ("retry in 45.4s", RetryInfo dump)."""
+    m = _RETRY_IN_RE.search(text)
+    if m:
+        return float(m.group(1))
+    m = _RETRY_DELAY_RE.search(text)
+    if m:
+        return int(m.group(1)) + (int(m.group(2)) / 1e9 if m.group(2) else 0.0)
+    return None
+
+
+def _safe_first_line(exc: BaseException) -> str:
+    try:
+        text = str(exc).strip()
+    except Exception:
+        return ""
+    line = text.splitlines()[0] if text else ""
+    for rx in _SECRET_RES:
+        line = rx.sub("***", line)
+    return line
+
+
+def classify_llm_error(exc: BaseException) -> LLMTemporarilyUnavailable | None:
+    """Map a provider exception to ``LLMTemporarilyUnavailable``, or None if not transient.
+
+    Duck-typed on exception class names and ``status_code``/``code``/``status``
+    attributes along the ``__cause__``/``__context__`` chain, so it covers
+    langchain-google-genai, -anthropic and -openai without importing them.
+    """
+    chain = _chain(exc)
+    hit = next(((e, k) for e in chain if (k := _kind_of(e)) is not None), None)
+    if hit is None:
+        return None
+    culprit, kind = hit
+    retry_after: float | None = None
+    for e in chain:
+        retry_after = _header_retry_after(e)
+        if retry_after is None:
+            try:
+                retry_after = parse_retry_after(str(e))
+            except Exception:
+                retry_after = None
+        if retry_after is not None:
+            break
+    detail = _safe_first_line(culprit)
+    reason = f"{kind} ({type(culprit).__name__}" + (f": {detail})" if detail else ")")
+    return LLMTemporarilyUnavailable(retry_after, reason[:_MAX_LLM_REASON], kind)
+
+
+# -- LangChain wrapper ------------------------------------------------------------
+
+_INFERRED_PROVIDERS = (
+    ("gpt-", "openai"), ("o1", "openai"), ("o3", "openai"), ("claude", "anthropic"),
+)
+
+
+def _provider_of(model: str) -> str | None:
+    """``provider:`` prefix of an init_chat_model string (or langchain's inference)."""
+    if ":" in model:
+        return model.split(":", 1)[0].replace("-", "_").lower()
+    for prefix, provider in _INFERRED_PROVIDERS:
+        if model.startswith(prefix):
+            return provider
+    return None
+
+
+def _no_retry_kwargs(provider: str | None) -> dict[str, int]:
+    """Constructor kwargs that turn off the provider integration's own retries."""
+    if provider in ("openai", "anthropic"):
+        # Their SDK clients retry 429/5xx (and timeouts) twice by default.
+        return {"max_retries": 0}
+    if provider == "google_genai":
+        # langchain-google-genai wraps each call in tenacity
+        # ``stop_after_attempt(max_retries)``: a total attempt count, so 1 = one try.
+        return {"max_retries": 1}
+    return {}
+
+
+class _NoRetryGapicClient:
+    """Proxy for a google ``GenerativeService(Async)Client`` with api_core retry off.
+
+    The generated transport wraps ``generate_content`` in a default
+    ``Retry(predicate=ServiceUnavailable, deadline=600s)``. langchain-google-genai
+    exposes no constructor kwarg for it (and drops ``retry`` from call kwargs), so the
+    proxy passes ``retry=None`` on each call, which gapic documents as "no retry".
+    """
+
+    _METHODS = frozenset({"generate_content", "stream_generate_content"})
+
+    def __init__(self, inner: object) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._inner, name)
+        if name not in self._METHODS:
+            return attr
+
+        def call(*args, **kwargs):
+            kwargs["retry"] = None
+            return attr(*args, **kwargs)
+
+        return call
+
+
+def _disable_google_client_retries(chat: object) -> None:
+    """Wrap a ChatGoogleGenerativeAI's sync and async gapic clients (call in a loop)."""
+    client = getattr(chat, "client", None)
+    if client is not None and not isinstance(client, _NoRetryGapicClient):
+        chat.client = _NoRetryGapicClient(client)
+    # The ``async_client`` property builds the async client lazily (needs a running loop).
+    inner = getattr(chat, "async_client", None)
+    if inner is not None and not isinstance(inner, _NoRetryGapicClient):
+        chat.async_client_running = _NoRetryGapicClient(inner)
+
+
 class LangChainLLM:
-    """LangChain chat model wrapper. A timeout surfaces as the builtin TimeoutError."""
+    """LangChain chat model wrapper: one ``complete`` call is one provider request.
+
+    Library retries are disabled (``_no_retry_kwargs``, ``_NoRetryGapicClient``).
+    Rate limits, overloads and timeouts (including this wrapper's own ``timeout_s``)
+    surface as ``LLMTemporarilyUnavailable`` so the worker can defer the job.
+    """
 
     def __init__(self, model: str, timeout_s: float = 120) -> None:
         self._model_name = model
+        self._provider = _provider_of(model)
         self._timeout_s = timeout_s
         self._chat = None
 
@@ -141,9 +370,17 @@ class LangChainLLM:
             factory = init_chat_model
             if factory is None:
                 from langchain.chat_models import init_chat_model as factory
-            self._chat = factory(self._model_name)
+            self._chat = factory(self._model_name, **_no_retry_kwargs(self._provider))
+        if self._provider == "google_genai":
+            _disable_google_client_retries(self._chat)
         logger.debug("llm request: prompt_chars=%d", len(prompt))
-        msg = await asyncio.wait_for(self._chat.ainvoke(prompt), timeout=self._timeout_s)
+        try:
+            msg = await asyncio.wait_for(self._chat.ainvoke(prompt), timeout=self._timeout_s)
+        except Exception as exc:
+            transient = classify_llm_error(exc)
+            if transient is None:
+                raise
+            raise transient from None
         text = _content_to_text(msg.content)
         logger.debug("llm response: chars=%d", len(text))
         return text

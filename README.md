@@ -44,6 +44,8 @@ HealCode v2 nhận lỗi runtime qua HTTP, nhờ LLM đề xuất bản vá, r�
 
 Quyền của GitHub App (manifest tự đặt): Contents, Pull requests, Issues *Read & write*, Metadata *Read*, Members *Read*. **App tạo trước khi có quyền `members: read`** cần được thêm quyền này (GitHub > Settings > Developer settings > GitHub Apps > Permissions & events > Organization permissions > Members: Read-only) rồi org owner chấp nhận yêu cầu cập nhật quyền ở trang cài đặt App.
 
+**LLM bị giới hạn/quá tải**: khi provider trả về 429 (rate limit/hết quota), 503/529 (quá tải) hoặc gọi LLM quá 120 giây, job không bị đánh dấu thất bại và không bị tính là một lần thử: job quay về `QUEUED` rồi tự chạy lại sau khoảng thời gian provider gợi ý (10–600 giây, mặc định 60 giây), tối đa khoảng 80 lần trước khi bị huỷ với lý do `LLM unavailable: deferred too long`. Retry nội bộ của thư viện LLM đã được tắt (mỗi lần gọi chỉ gửi đúng một request), nên với gói miễn phí (ví dụ Gemini 5 request/phút) job chỉ phải chờ lâu hơn chứ không đốt quota.
+
 Lưu ý khi dùng nút **Mở lại** trên một lỗi: HealCode không đóng PR/branch trước đó trên GitHub, hãy đóng thủ công nếu không cần nữa.
 
 Cấu hình bằng biến môi trường `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` vẫn được hỗ trợ như phương án dự phòng khi DB chưa có App.

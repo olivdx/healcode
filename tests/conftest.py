@@ -120,9 +120,10 @@ class FakeGitProvider:
 
 
 class FakeLLM:
-    """Returns canned responses in order and records the prompts it was given."""
+    """Returns canned responses in order (raising any that are exceptions) and records
+    the prompts it was given."""
 
-    def __init__(self, responses: list[str]) -> None:
+    def __init__(self, responses: list[str | BaseException]) -> None:
         self._responses = list(responses)
         self.prompts: list[str] = []
 
@@ -130,7 +131,10 @@ class FakeLLM:
         self.prompts.append(prompt)
         if len(self.prompts) > len(self._responses):
             raise AssertionError("FakeLLM called more times than it has responses")
-        return self._responses[len(self.prompts) - 1]
+        out = self._responses[len(self.prompts) - 1]
+        if isinstance(out, BaseException):
+            raise out
+        return out
 
 
 @pytest.fixture

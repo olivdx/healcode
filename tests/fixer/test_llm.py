@@ -86,11 +86,14 @@ async def test_langchain_llm_list_content(monkeypatch):
     assert await LangChainLLM("m").complete("p") == "abc"
 
 
-async def test_langchain_llm_timeout_raises_timeout_error(monkeypatch):
-    # Documented: timeouts surface as the builtin TimeoutError.
+async def test_langchain_llm_timeout_is_temporarily_unavailable(monkeypatch):
+    # Our own wait_for timeout is transient: the worker defers the job.
+    from healcode.fixer.llm import LLMTemporarilyUnavailable
+
     _patch(monkeypatch, _FakeChat("x", delay=1))
-    with pytest.raises(TimeoutError):
+    with pytest.raises(LLMTemporarilyUnavailable) as ei:
         await LangChainLLM("m", timeout_s=0.01).complete("p")
+    assert ei.value.retry_after_s is None and ei.value.kind == "timed out"
 
 
 def test_parse_proposal_fenced_with_inner_fence_in_string():

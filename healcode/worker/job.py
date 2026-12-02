@@ -46,6 +46,7 @@ from healcode.fixer.context import build_context
 from healcode.fixer.llm import (
     FixProposal,
     LLMClient,
+    LLMTemporarilyUnavailable,
     ProposalError,
     build_prompt,
     parse_proposal,
@@ -67,6 +68,9 @@ UNVERIFIED_LINE = "⚠️ Chưa được kiểm chứng bằng cách chạy code
 NO_FRAMES_REASON = "no in-app frames found in repository"
 CANCELLED_REASON = "cancelled or timed out"
 DEFERRED_TOO_LONG_REASON = "project busy: deferred too long"
+LLM_DEFER_MIN_S = 10
+LLM_DEFER_MAX_S = 600
+LLM_DEFER_DEFAULT_S = 60
 WORKER_INTERRUPTED_REASON = "worker interrupted"
 _INTERRUPTIBLE_STATES = frozenset(ACTIVE_JOB_STATES - {JobState.QUEUED})
 _KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError, AppConfigError)
@@ -143,7 +147,29 @@ class RedisLocker:
 
 
 class Deferred(Exception):
-    """The project is locked by another job; retry later (arq: ``Retry(defer=30)``)."""
+    """The job could not run now and is back in QUEUED; retry later.
+
+    ``delay_s`` is the suggested wait (None: the caller's default, used for "project
+    locked"); ``reason`` is the ``failure_reason`` to use if the deferrals run out.
+    """
+
+    def __init__(
+        self,
+        message: str = "deferred",
+        *,
+        delay_s: float | None = None,
+        reason: str = DEFERRED_TOO_LONG_REASON,
+    ) -> None:
+        super().__init__(message)
+        self.delay_s = delay_s
+        self.reason = reason
+
+
+def llm_defer_delay(retry_after_s: float | None) -> int:
+    """Seconds to wait before retrying a job whose LLM call was rate limited/overloaded."""
+    if retry_after_s is None:
+        return LLM_DEFER_DEFAULT_S
+    return int(min(max(retry_after_s, LLM_DEFER_MIN_S), LLM_DEFER_MAX_S))
 
 
 @dataclass
@@ -196,9 +222,14 @@ async def run_fix_job(job_id: UUID, deps: WorkerDeps) -> JobState:
 
 
 async def give_up_deferred_job(
-    job_id: UUID, session_factory: async_sessionmaker[AsyncSession]
+    job_id: UUID,
+    session_factory: async_sessionmaker[AsyncSession],
+    reason: str = DEFERRED_TOO_LONG_REASON,
 ) -> bool:
-    """Cancel a job that stayed QUEUED because its project was busy for too long.
+    """Cancel a job that stayed QUEUED because it was deferred too many times.
+
+    ``reason`` names the cause (project busy, LLM unavailable) and is stored as the
+    job's ``failure_reason``.
 
     Conditional updates only: QUEUED -> CANCELLED, then its group fixing -> open.
     Returns True if the job was cancelled by this call.
@@ -213,7 +244,7 @@ async def give_up_deferred_job(
             .where(FixJob.id == job_id, FixJob.state == JobState.QUEUED)
             .values(
                 state=JobState.CANCELLED,
-                failure_reason=DEFERRED_TOO_LONG_REASON,
+                failure_reason=reason[:_MAX_REASON],
                 finished_at=_now(),
             )
             .execution_options(synchronize_session=False)
@@ -228,7 +259,7 @@ async def give_up_deferred_job(
             .execution_options(synchronize_session=False)
         )
         await s.commit()
-    logger.warning("job %s cancelled: %s", job_id, DEFERRED_TOO_LONG_REASON)
+    logger.warning("job %s cancelled: %s", job_id, reason[:_MAX_REASON])
     return True
 
 
@@ -419,6 +450,22 @@ class _JobRun:
             )
             await s.commit()
 
+    async def _attempt_history(self) -> tuple[int, str | None]:
+        """(attempts recorded so far, error of the latest one)."""
+        async with self.deps.session_factory() as s:
+            job = await s.get(FixJob, self.job_id)
+            done = job.attempts if job is not None and job.attempts else 0
+            if not done:
+                return 0, None
+            last = (
+                await s.execute(
+                    select(JobAttempt.error)
+                    .where(JobAttempt.job_id == self.job_id, JobAttempt.n == done)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            return done, last
+
     async def _latest_event(self) -> ErrorEventRow | None:
         async with self.deps.session_factory() as s:
             return (
@@ -460,6 +507,8 @@ class _JobRun:
             return await self._pipeline()
         except _Aborted:
             return await self._current_state()
+        except LLMTemporarilyUnavailable as exc:
+            return await self._defer(exc)
         except Exception as exc:
             if isinstance(exc, _KNOWN_ERRORS):
                 logger.warning("job %s failed: %s", self.job_id, self._reason(exc))
@@ -490,6 +539,26 @@ class _JobRun:
                     "job %s: timed out marking cancelled job failed", self.job_id
                 )
             raise
+
+    async def _defer(self, exc: LLMTemporarilyUnavailable) -> JobState:
+        """Put the job back to QUEUED and raise ``Deferred`` (no attempt is consumed).
+
+        Returns the current state instead if the job was changed elsewhere.
+        """
+        delay = llm_defer_delay(exc.retry_after_s)
+        try:
+            await self._transition(JobState.QUEUED)
+        except _Aborted:
+            return await self._current_state()
+        logger.info(
+            "job %s: LLM temporarily unavailable, retry in %ds: %s",
+            self.job_id, delay, self._redact(exc.reason)[:200],
+        )
+        raise Deferred(
+            "llm unavailable",
+            delay_s=delay,
+            reason=f"LLM unavailable: deferred too long ({exc.kind})",
+        )
 
     async def _fail_cancelled(self) -> None:
         try:
@@ -615,8 +684,9 @@ class _JobRun:
         max_attempts = self.project.guardrail("max_attempts")
         max_files = self.project.guardrail("max_files")
         max_diff_lines = self.project.guardrail("max_diff_lines")
-        previous_error: str | None = None
-        for n in range(1, max_attempts + 1):
+        # A job deferred (LLM unavailable) after some failed attempts resumes after them.
+        done, previous_error = await self._attempt_history()
+        for n in range(done + 1, max_attempts + 1):
             proposal: FixProposal | None = None
             diff: str | None = None
             error: str | None = None
