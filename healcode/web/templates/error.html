@@ -3,5 +3,6 @@
 {% block content %}
 <h1>Lỗi</h1>
 <p role="alert">{{ message }}</p>
+{% if login_link %}<p><a href="/app/login">Đăng nhập</a></p>{% endif %}
 <p><a href="/app">Về trang chính</a></p>
 {% endblock %}

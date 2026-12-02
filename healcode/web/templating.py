@@ -21,6 +21,14 @@ STATIC_DIR = WEB_DIR / "static"
 env = Environment(loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True)
 
 
+def safe_pr_url(url: object) -> bool:
+    """True only for GitHub PR links that are safe to render as href."""
+    return isinstance(url, str) and url.startswith("https://github.com/")
+
+
+env.tests["safe_pr_url"] = safe_pr_url
+
+
 async def _session_user(request: Request, session_token: str | None) -> User | None:
     factory = getattr(request.app.state, "session_factory", None)
     if not session_token or factory is None:

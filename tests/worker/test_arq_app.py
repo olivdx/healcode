@@ -247,3 +247,41 @@ async def test_job_fails_when_github_app_not_configured(session_factory, setting
         job = await s.get(FixJob, jid)
         assert job.state == JobState.FAILED
         assert "github app not configured" in job.failure_reason
+
+
+async def test_job_fails_cleanly_when_stored_app_config_undecryptable(
+    session_factory, settings, tmp_path
+):
+    import httpx
+    from cryptography.fernet import Fernet
+
+    from healcode.db.models import FixJob
+    from healcode.github_app.config import AppConfig, save_app_config
+    from healcode.github_app.provider import ConfiguredGitHubProvider
+    from healcode.secrets import SecretBox
+    from healcode.worker.job import InMemoryLocker, WorkerDeps
+
+    jid, _ = await _seed_job(session_factory, JobState.QUEUED)
+    async with session_factory() as s:
+        await save_app_config(
+            s,
+            SecretBox(Fernet.generate_key().decode()),
+            AppConfig(
+                app_id=9, slug="hc", owner_login="o", client_id="c",
+                client_secret="s", private_key_pem="pem",
+            ),
+            "whsec",
+        )
+    async with httpx.AsyncClient() as http:
+        deps = WorkerDeps(
+            session_factory=session_factory,
+            provider=ConfiguredGitHubProvider(session_factory, settings, http),
+            llm=None,
+            locker=InMemoryLocker(),
+            workspace_root=tmp_path / "ws",
+        )
+        out = await arq_app.fix_job({"deps": deps, "job_try": 1}, str(jid))
+    assert out == JobState.FAILED.value
+    async with session_factory() as s:
+        job = await s.get(FixJob, jid)
+        assert job.failure_reason == "github app config cannot be decrypted; check SECRETS_KEY"

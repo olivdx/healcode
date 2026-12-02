@@ -4,7 +4,7 @@
     <dt>Branch</dt><dd>{{ job.branch or "-" }}</dd>
     <dt>Base SHA</dt><dd>{{ job.base_sha or "-" }}</dd>
     <dt>PR</dt>
-    <dd>{% if job.pr_url and job.pr_url.startswith("https://github.com/") %}<a href="{{ job.pr_url }}" rel="noopener noreferrer">{{ job.pr_url }}</a>{% else %}-{% endif %}</dd>
+    <dd>{% if job.pr_url is safe_pr_url %}<a href="{{ job.pr_url }}" rel="noopener noreferrer">{{ job.pr_url }}</a>{% else %}-{% endif %}</dd>
     {% if job.failure_reason %}<dt>Lý do thất bại</dt><dd>{{ job.failure_reason }}</dd>{% endif %}
   </dl>
   <div>

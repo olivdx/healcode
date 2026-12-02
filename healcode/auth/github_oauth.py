@@ -66,6 +66,9 @@ async def login(request: Request) -> RedirectResponse | HTMLResponse:
         {
             "client_id": cfg.client_id,
             "state": state,
+            # GitHub Apps ignore scope; the legacy OAuth App env fallback needs it
+            # for the org membership check.
+            "scope": "read:org",
             "redirect_uri": f"{settings.public_base_url}/auth/github/callback",
         }
     )
@@ -134,7 +137,21 @@ async def callback(
     if not expected or not hmac.compare_digest(expected, state):
         raise HTTPException(status_code=400, detail="invalid state")
 
-    github_id, login_name = await _fetch_github_identity(request, settings, cfg, code)
+    try:
+        github_id, login_name = await _fetch_github_identity(request, settings, cfg, code)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            message = (
+                f"Bạn không thuộc org {settings.allowed_github_org} hoặc GitHub App "
+                "chưa được cài trên org này. Hãy nhờ owner của org kiểm tra rồi thử lại."
+            )
+        elif exc.status_code == 401:
+            message = "Đăng nhập GitHub thất bại. Hãy thử đăng nhập lại."
+        else:
+            raise
+        response = await render(request, "error.html", status_code=exc.status_code, message=message)
+        response.delete_cookie(STATE_COOKIE)
+        return response
 
     admins = {name.lower() for name in settings.admin_github_logins}
     role = Role.admin if login_name.lower() in admins else Role.member

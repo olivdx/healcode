@@ -291,3 +291,23 @@ async def test_retry_blocked_when_group_in_review(ctx, session_factory):
     async with session_factory() as s:
         n = len((await s.execute(select(FixJob).where(FixJob.group_id == gid))).scalars().all())
         assert n == 1
+
+
+async def test_project_job_rows_pr_link_same_rule_as_job_status(ctx, session_factory):
+    await _job(session_factory, ctx.pid, ext="a", pr_url="https://github.com/o/r/pull/3")
+    await _job(session_factory, ctx.pid, ext="b", pr_url="https://evil.example/x")
+    _login(ctx)
+    r = await ctx.client.get(f"/app/projects/{ctx.pid}")
+    assert r.status_code == 200
+    assert 'href="https://github.com/o/r/pull/3"' in r.text
+    assert "evil.example" not in r.text
+
+
+async def test_retry_button_hidden_for_ignored_group_but_endpoint_allowed(ctx, session_factory):
+    jid, gid = await _job(session_factory, ctx.pid, JobState.FAILED, ext="ig", gstatus=GroupStatus.ignored)
+    _login(ctx)
+    for path in (f"/app/jobs/{jid}", f"/app/jobs/{jid}/status"):
+        r = await ctx.client.get(path)
+        assert r.status_code == 200 and "/retry" not in r.text
+    r = await _post(ctx, f"/app/jobs/{jid}/retry", headers=HX)
+    assert r.status_code == 200 and "HX-Redirect" in r.headers

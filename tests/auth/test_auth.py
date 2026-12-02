@@ -62,7 +62,7 @@ async def test_login_redirects_to_github(ctx):
     loc = r.headers["location"]
     assert loc.startswith("https://github.com/login/oauth/authorize?")
     assert "client_id=test-client-id" in loc
-    assert "scope" not in loc
+    assert "scope=read%3Aorg" in loc or "scope=read:org" in loc
     assert "httponly" in r.headers["set-cookie"].lower()
 
 
@@ -216,6 +216,50 @@ async def test_login_uses_db_app_client_id(ctx, session, settings):
     )
     _, r = await start_login(client)
     assert "client_id=db-client-id" in r.headers["location"]
+    assert "scope=read%3Aorg" in r.headers["location"]
+
+
+@respx.mock
+async def test_callback_token_exchange_uses_db_client_credentials(ctx, session, settings):
+    from urllib.parse import parse_qs
+
+    client, app = ctx
+    app.state.settings = _unconfigured(settings)
+    await save_app_config(
+        session,
+        app.state.secret_box,
+        AppConfig(
+            app_id=9,
+            slug="hc",
+            owner_login="test-org",
+            client_id="db-client-id",
+            client_secret="db-secret",
+            private_key_pem="pem",
+        ),
+        "whsec",
+    )
+    mock_github()
+    state, _ = await start_login(client)
+    r = await client.get("/auth/github/callback", params={"code": "c", "state": state})
+    assert r.status_code in (302, 303, 307)
+    sent = parse_qs(respx.calls[0].request.content.decode())
+    assert sent["client_id"] == ["db-client-id"]
+    assert sent["client_secret"] == ["db-secret"]
+    assert sent["code"] == ["c"]
+
+
+async def test_callback_denials_render_html_with_same_status(ctx):
+    client, _ = ctx
+    with respx.mock:
+        mock_github(membership="pending")
+        state, _ = await start_login(client)
+        r = await client.get("/auth/github/callback", params={"code": "c", "state": state})
+        assert r.status_code == 403 and "<html" in r.text and "test-org" in r.text
+    with respx.mock:
+        respx.post(TOKEN_URL).respond(json={"error": "bad_verification_code"})
+        state, _ = await start_login(client)
+        r = await client.get("/auth/github/callback", params={"code": "c", "state": state})
+        assert r.status_code == 401 and "<html" in r.text
 
 
 async def test_login_503_when_unconfigured(ctx, settings):

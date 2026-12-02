@@ -122,6 +122,8 @@ async def test_setup_token_wrong_403(ctx):
     r = await client.post("/setup/token", data={"token": "nope"})
     assert r.status_code == 403
     assert "hc_setup" not in r.headers.get("set-cookie", "")
+    assert "<html" in r.text and 'role="alert"' in r.text and 'name="token"' in r.text
+    assert "application/json" not in r.headers["content-type"]
 
 
 async def test_setup_shows_token_form_first(ctx):
@@ -407,3 +409,18 @@ async def test_repos_and_branches_admin_only(ctx, session_factory):
     fake.fail = True
     r = await client.get("/github/installations/1/repos")
     assert r.status_code == 502 and "boom" not in r.text
+
+
+async def test_installed_unauthenticated_renders_html_with_login_link(ctx):
+    client, _, _ = ctx
+    r = await client.get("/github/installed", params={"installation_id": 5})
+    assert r.status_code == 401 and "<html" in r.text
+    assert 'href="/app/login"' in r.text and "Đồng bộ" in r.text
+
+
+async def test_installed_without_installation_id_explains_owner_approval(ctx, session_factory):
+    client, app, _ = ctx
+    await _login(client, app, session_factory)
+    r = await client.get("/github/installed", params={"setup_action": "request"})
+    assert r.status_code == 400 and "<html" in r.text
+    assert "setup_action=request" in r.text and "owner" in r.text

@@ -30,7 +30,7 @@ HealCode v2 nhận lỗi runtime qua HTTP, nhờ LLM đề xuất bản vá, r�
 
 1. **Điền `.env`**: `cp .env.example .env` rồi sửa: `JWT_SECRET`, `SECRETS_KEY` (khoá Fernet, lệnh sinh có trong `.env.example`), `ALLOWED_GITHUB_ORG`, `ADMIN_GITHUB_LOGINS`, `PUBLIC_BASE_URL`, `LLM_MODEL` + API key của provider, và tạm thời bỏ comment `SETUP_TOKEN` (>= 32 ký tự; dòng `SETUP_TOKEN=` để trống sẽ làm app không khởi động). Không cần điền 4 biến `GITHUB_*` (tuỳ chọn/legacy).
 2. **Chạy**: `docker compose up --build` (postgres, redis, migrate, api trên cổng 8000, worker).
-3. **Setup GitHub App trên web**: mở `<PUBLIC_BASE_URL>/setup`, nhập `SETUP_TOKEN`, bấm tạo GitHub App (GitHub sẽ hiện trang xác nhận manifest trên org `ALLOWED_GITHUB_ORG`). Quay lại HealCode, GitHub chuyển tới trang cài đặt: **Install** App lên org/repo cần sửa; trang xác nhận hiện khi cài xong. Sau đó xoá `SETUP_TOKEN` khỏi `.env` (trang `/setup` tự đóng khi App đã được cấu hình). Worker **không cần khởi động lại** sau khi setup: nó đọc cấu hình App từ DB khi cần.
+3. **Setup GitHub App trên web**: mở `<PUBLIC_BASE_URL>/setup`, nhập `SETUP_TOKEN`, bấm tạo GitHub App (GitHub sẽ hiện trang xác nhận manifest trên org `ALLOWED_GITHUB_ORG`). Quay lại HealCode, GitHub chuyển tới trang cài đặt: **Install** App lên org/repo cần sửa; trang xác nhận hiện khi cài xong. Sau đó xoá `SETUP_TOKEN` khỏi `.env` (trang `/setup` tự đóng khi App đã được cấu hình). Worker **không cần khởi động lại** sau khi setup: nó đọc cấu hình App từ DB khi cần. Nếu cookie setup hết hạn giữa chừng (sau khi GitHub App đã được tạo trên GitHub nhưng HealCode chưa lưu cấu hình), hãy xoá GitHub App dở dang đó trên GitHub rồi chạy lại `/setup`.
 4. **Đăng nhập** tại `<PUBLIC_BASE_URL>/app/login` bằng GitHub (tài khoản phải thuộc `ALLOWED_GITHUB_ORG`; login nằm trong `ADMIN_GITHUB_LOGINS` là admin).
 5. **Tạo project**: `/app/projects/new` > chọn installation, repo, base branch. Trang kết quả hiện `ingest_url` và `ingest_key` (chỉ hiện một lần).
 6. **Gửi thử một lỗi**:
@@ -43,6 +43,8 @@ HealCode v2 nhận lỗi runtime qua HTTP, nhờ LLM đề xuất bản vá, r�
    Trả về `202` cùng `job_id`; mở `/app/jobs/<job_id>` cho tới khi trạng thái là `PR_OPENED` (draft PR gắn nhãn `healcode:unverified`).
 
 Quyền của GitHub App (manifest tự đặt): Contents, Pull requests, Issues *Read & write*, Metadata *Read*, Members *Read*. **App tạo trước khi có quyền `members: read`** cần được thêm quyền này (GitHub > Settings > Developer settings > GitHub Apps > Permissions & events > Organization permissions > Members: Read-only) rồi org owner chấp nhận yêu cầu cập nhật quyền ở trang cài đặt App.
+
+Lưu ý khi dùng nút **Mở lại** trên một lỗi: HealCode không đóng PR/branch trước đó trên GitHub, hãy đóng thủ công nếu không cần nữa.
 
 Cấu hình bằng biến môi trường `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` vẫn được hỗ trợ như phương án dự phòng khi DB chưa có App.
 

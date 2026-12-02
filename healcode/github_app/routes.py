@@ -116,7 +116,12 @@ async def setup_token(
     await _require_setup_open(request, session)
     settings = _settings(request)
     if not hmac.compare_digest(token.encode(), settings.setup_token.encode()):
-        raise HTTPException(status_code=403, detail="invalid setup token")
+        return await render(
+            request,
+            "setup.html",
+            status_code=403,
+            error="Setup token không đúng. Hãy kiểm tra lại giá trị SETUP_TOKEN trong .env.",
+        )
     response = RedirectResponse("/setup", status_code=303)
     response.set_cookie(
         SETUP_COOKIE,
@@ -207,7 +212,7 @@ async def _upsert_installation(session: AsyncSession, installation_id: int, info
 @router.get("/github/installed")
 async def github_installed(
     request: Request,
-    installation_id: int,
+    installation_id: int | None = None,
     setup_action: str | None = None,
     session: AsyncSession = Depends(get_session),
 ):
@@ -215,9 +220,31 @@ async def github_installed(
     if not in_setup:
         user = await _optional_admin(request, session)
         if user is None:
-            raise HTTPException(status_code=401, detail="not authenticated")
+            return await render(
+                request,
+                "error.html",
+                status_code=401,
+                message=(
+                    "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại tại /app/login; "
+                    "nếu App đã được cài, bấm \"Đồng bộ\" trên trang /app/github "
+                    "để ghi nhận installation."
+                ),
+                login_link=True,
+            )
         if user.role != Role.admin:
             raise HTTPException(status_code=403, detail="admin only")
+    if installation_id is None:
+        return await render(
+            request,
+            "error.html",
+            status_code=400,
+            message=(
+                "GitHub không trả về installation_id"
+                + (" (setup_action=request: yêu cầu cài đặt đang chờ duyệt)" if setup_action == "request" else "")
+                + ". Chủ sở hữu (owner) của org cần duyệt yêu cầu cài GitHub App; "
+                "sau đó bấm \"Đồng bộ\" trên trang /app/github."
+            ),
+        )
     try:
         info = await request.app.state.github.get_installation(installation_id)
         login, _ = _account(info)

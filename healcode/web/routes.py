@@ -548,11 +548,12 @@ async def _status_ctx(session: AsyncSession, job: FixJob) -> dict[str, object]:
     active = job.state in ACTIVE_JOB_STATES
     group = await session.get(ErrorGroup, job.group_id)
     blocked = group is not None and group.status in BLOCKING_GROUP_STATES
+    ignored = group is not None and group.status == GroupStatus.ignored
     return {
         "job": job,
         "active": active,
         "can_cancel": job.state == JobState.QUEUED,
-        "can_retry": not active and not blocked,
+        "can_retry": not active and not blocked and not ignored,
     }
 
 

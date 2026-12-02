@@ -4,7 +4,7 @@
   <td>{{ j.state.value }}</td>
   <td>{{ j.attempts }}</td>
   <td>{{ j.created_at.strftime("%Y-%m-%d %H:%M") }}</td>
-  <td>{% if j.pr_url and j.pr_url.startswith("https://") %}<a href="{{ j.pr_url }}" rel="noopener noreferrer">PR</a>{% else %}-{% endif %}</td>
+  <td>{% if j.pr_url is safe_pr_url %}<a href="{{ j.pr_url }}" rel="noopener noreferrer">PR</a>{% else %}-{% endif %}</td>
 </tr>
 {% else %}
 <tr><td colspan="5">Chưa có job nào.</td></tr>

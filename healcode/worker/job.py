@@ -52,6 +52,7 @@ from healcode.fixer.llm import (
 )
 from healcode.fixer.patch import PatchError, apply_edits
 from healcode.fixer.syntax import check_syntax
+from healcode.github_app.config import AppConfigError
 from healcode.gitops.provider import GitProvider, ProviderError
 from healcode.gitops.workspace import BaseBranchNotFound, GitError, GitWorkspace
 
@@ -68,7 +69,7 @@ CANCELLED_REASON = "cancelled or timed out"
 DEFERRED_TOO_LONG_REASON = "project busy: deferred too long"
 WORKER_INTERRUPTED_REASON = "worker interrupted"
 _INTERRUPTIBLE_STATES = frozenset(ACTIVE_JOB_STATES - {JobState.QUEUED})
-_KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError)
+_KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError, AppConfigError)
 CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
 
@@ -442,6 +443,8 @@ class _JobRun:
     def _reason(self, exc: BaseException, prefix: str = "") -> str:
         if isinstance(exc, BaseBranchNotFound):
             msg = f"base branch '{exc.base_branch}' not found"
+        elif isinstance(exc, AppConfigError):
+            msg = "github app config cannot be decrypted; check SECRETS_KEY"
         elif isinstance(exc, (GitError, ProviderError, PatchError, ProposalError)):
             # These messages are produced redacted by their modules.
             msg = f"{type(exc).__name__}: {exc}"
