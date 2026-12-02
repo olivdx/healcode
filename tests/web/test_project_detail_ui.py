@@ -197,7 +197,7 @@ async def test_fix_enqueue_failure_message(ctx, session_factory):
     _login(ctx)
     r = await _action(ctx, gid, "fix")
     assert r.status_code == 200
-    assert "hàng đợi tạm thời không khả dụng" in r.text and "down" not in r.text
+    assert "the queue is temporarily unavailable" in r.text and "down" not in r.text
 
 
 async def test_ignore_and_reopen_buttons(ctx, session_factory):

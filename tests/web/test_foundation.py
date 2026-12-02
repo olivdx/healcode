@@ -205,7 +205,7 @@ async def test_error_page_shows_nav_for_logged_in_user(ctx):
     assert r.status_code == 403
     assert "text/html" in r.headers["content-type"]
     assert r.headers["content-security-policy"] == CSP
-    assert "Đăng xuất" in r.text
+    assert "Sign out" in r.text
 
 
 async def test_ui_post_with_invalid_session_redirects_to_login(ctx):

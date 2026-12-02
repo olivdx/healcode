@@ -416,7 +416,7 @@ async def test_installed_unauthenticated_renders_html_with_login_link(ctx):
     client, _, _ = ctx
     r = await client.get("/github/installed", params={"installation_id": 5})
     assert r.status_code == 401 and "<html" in r.text
-    assert 'href="/app/login"' in r.text and "Đồng bộ" in r.text
+    assert 'href="/app/login"' in r.text and "Sync" in r.text
 
 
 async def test_installed_without_installation_id_explains_owner_approval(ctx, session_factory):

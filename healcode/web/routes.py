@@ -50,8 +50,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/app")
 
-PROVIDER_ERROR = "Không thể tải dữ liệu từ GitHub. Hãy thử lại sau."
-ENQUEUE_ERROR = "Không thể xếp job: hàng đợi tạm thời không khả dụng, hãy thử lại sau."
+PROVIDER_ERROR = "Could not load data from GitHub. Please try again later."
+ENQUEUE_ERROR = "Could not enqueue the job: the queue is temporarily unavailable. Please try again later."
 ERRORS_PAGE_SIZE = 50
 JOBS_LIMIT = 20
 ROW_ACTIONS = ("fix", "ignore", "reopen")
@@ -216,7 +216,7 @@ async def repos_partial(
         return await render(request, "partials/repo_select.html", empty=True)
     iid = await _allowed_installation_id(request, session, installation_id)
     if iid is None:
-        return await render(request, "partials/repo_select.html", error="Installation không hợp lệ.")
+        return await render(request, "partials/repo_select.html", error="Invalid installation.")
     try:
         repos = await request.app.state.github.list_installation_repos(iid)
     except (ProviderError, AppConfigError):
@@ -235,7 +235,7 @@ async def branches_partial(
 ) -> HTMLResponse:
     iid = await _allowed_installation_id(request, session, installation_id)
     if iid is None or not REPO_RE.match(repo):
-        return await render(request, "partials/branch_select.html", error="Repo không hợp lệ.")
+        return await render(request, "partials/branch_select.html", error="Invalid repo.")
     try:
         branches = await request.app.state.github.list_branches(iid, repo)
     except (ProviderError, AppConfigError):
@@ -259,10 +259,10 @@ async def create_project(
 
     iid = await _allowed_installation_id(request, session, form.get("installation_id"))
     if iid is None:
-        return await reject("Installation không hợp lệ hoặc không được phép.")
+        return await reject("Invalid or disallowed installation.")
     repo = form.get("repo", "")
     if not REPO_RE.match(repo):
-        return await reject("Repo không hợp lệ.")
+        return await reject("Invalid repo.")
     branch = form.get("base_branch", "")
     try:
         data = ProjectCreate.model_validate(
@@ -275,13 +275,13 @@ async def create_project(
             }
         )
     except ValidationError:
-        return await reject("Dữ liệu không hợp lệ.")
+        return await reject("Invalid data.")
     github = request.app.state.github
     try:
         if repo not in await github.list_installation_repos(iid):
-            return await reject("Repo không thuộc installation đã chọn.")
+            return await reject("The repo does not belong to the selected installation.")
         if branch not in await github.list_branches(iid, repo):
-            return await reject("Branch không tồn tại trong repo.")
+            return await reject("The branch does not exist in the repo.")
     except (ProviderError, AppConfigError):
         logger.warning("validating project against github failed", exc_info=True)
         return await reject(PROVIDER_ERROR)
@@ -323,7 +323,7 @@ def _parse_settings(form: dict[str, str]) -> tuple[ProjectPatch | None, dict[str
             continue
         left, sep, right = line.partition("=>")
         if not sep or not left.strip() or not right.strip():
-            errors["path_mappings"] = f"Dòng {n} phải có dạng: from => to."
+            errors["path_mappings"] = f"Line {n} must be in the form: from => to."
             break
         mappings.append({"from": left.strip(), "to": right.strip()})
     guardrails: dict[str, int] = {}
@@ -332,7 +332,7 @@ def _parse_settings(form: dict[str, str]) -> tuple[ProjectPatch | None, dict[str
         if not raw:
             continue
         if not raw.isascii() or not raw.isdigit() or len(raw) > 9:
-            errors[name] = "Phải là số nguyên dương."
+            errors[name] = "Must be a positive integer."
         else:
             guardrails[name] = int(raw)
     if errors:
@@ -350,7 +350,7 @@ def _parse_settings(form: dict[str, str]) -> tuple[ProjectPatch | None, dict[str
         for err in exc.errors():
             loc = err["loc"]
             field = str(loc[1]) if loc[0] == "guardrails" and len(loc) > 1 else str(loc[0])
-            errors.setdefault(field, "Giá trị không hợp lệ.")
+            errors.setdefault(field, "Invalid value.")
         return None, errors
     return patch, errors
 
@@ -414,7 +414,7 @@ async def _detail_page(
 async def _project_or_404(session: AsyncSession, project_id: UUID) -> Project:
     project = await session.get(Project, project_id)
     if project is None:
-        raise UiError(404, "Không tìm thấy project.")
+        raise UiError(404, "Project not found.")
     return project
 
 
@@ -474,7 +474,7 @@ async def rotate_key(
         project=project,
         ingest_url=ingest_url(request, project),
         ingest_key=key,
-        heading="Ingest key mới",
+        heading="New ingest key",
     )
     response.headers.update(NO_STORE)
     return response
@@ -489,7 +489,7 @@ async def _fresh_group(session: AsyncSession, project_id: UUID, group_id: UUID) 
         )
     ).scalar_one_or_none()
     if group is None:
-        raise UiError(404, "Không tìm thấy nhóm lỗi.")
+        raise UiError(404, "Error group not found.")
     return group
 
 
@@ -507,7 +507,7 @@ async def error_action(
     session: AsyncSession = Depends(get_session),
 ) -> HTMLResponse:
     if action not in ROW_ACTIONS:
-        raise UiError(404, "Hành động không tồn tại.")
+        raise UiError(404, "Action does not exist.")
     await _project_or_404(session, project_id)
     group = await _fresh_group(session, project_id, group_id)
     message: str | None = None
@@ -519,7 +519,7 @@ async def error_action(
         else:
             await set_group_status(session, project_id, group_id, "reopen")
     except GroupNotFound:
-        raise UiError(404, "Không tìm thấy nhóm lỗi.") from None
+        raise UiError(404, "Error group not found.") from None
     except FixConflict as exc:
         message = exc.detail
     except GroupActionConflict as exc:
@@ -540,7 +540,7 @@ async def _job_or_404(session: AsyncSession, job_id: UUID) -> FixJob:
         )
     ).scalar_one_or_none()
     if job is None:
-        raise UiError(404, "Không tìm thấy job.")
+        raise UiError(404, "Job not found.")
     return job
 
 

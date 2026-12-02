@@ -55,7 +55,7 @@ async def verify_csrf(request: Request) -> None:
         value = form.get(CSRF_FIELD)
         supplied = value if isinstance(value, str) else None
     if not _matches(supplied, session_token, settings):
-        raise UiError(403, "Phiên làm việc không hợp lệ (CSRF). Hãy tải lại trang và thử lại.")
+        raise UiError(403, "Invalid session (CSRF). Reload the page and try again.")
 
 
 def _is_exempt(path: str) -> bool:

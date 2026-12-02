@@ -1,10 +1,10 @@
 <table id="installations">
-  <thead><tr><th>ID</th><th>Account</th><th>Loại</th><th>Trạng thái</th></tr></thead>
+  <thead><tr><th>ID</th><th>Account</th><th>Type</th><th>Status</th></tr></thead>
   <tbody>
     {% for i in installations %}
     <tr><td>{{ i.id }}</td><td>{{ i.account_login }}</td><td>{{ i.account_type }}</td><td>{{ "suspended" if i.suspended else "active" }}</td></tr>
     {% else %}
-    <tr><td colspan="4">Chưa có installation nào.</td></tr>
+    <tr><td colspan="4">No installations yet.</td></tr>
     {% endfor %}
   </tbody>
 </table>

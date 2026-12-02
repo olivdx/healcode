@@ -7,5 +7,5 @@
   <td>{% if j.pr_url is safe_pr_url %}<a href="{{ j.pr_url }}" rel="noopener noreferrer">PR</a>{% else %}-{% endif %}</td>
 </tr>
 {% else %}
-<tr><td colspan="5">Chưa có job nào.</td></tr>
+<tr><td colspan="5">No jobs yet.</td></tr>
 {% endfor %}

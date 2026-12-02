@@ -179,7 +179,7 @@ class ErrorContextCollector:
                 error = ErrorInfo(
                     file_path=file_path, # type: ignore
                     line_number=int(match.group(2)),
-                    error_type=match.group(3).strip(), # Đây là thông điệp lỗi
+                    error_type=match.group(3).strip(), # This is the error message
                     variable_or_symbol="",
                     column_number=None 
                 )

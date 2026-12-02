@@ -5,8 +5,8 @@
 <p>{{ project.repo_full_name }}</p>
 
 <section>
-  <h2>Cấu hình</h2>
-  {% if saved %}<p role="status">Đã lưu cấu hình.</p>{% endif %}
+  <h2>Settings</h2>
+  {% if saved %}<p role="status">Settings saved.</p>{% endif %}
   {% if is_admin %}
   <form method="post" action="/app/projects/{{ project.id }}/settings">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -21,12 +21,12 @@
       </select>
     </label>
     {% if field_errors.mode %}<small class="field-error" role="alert">{{ field_errors.mode }}</small>{% endif %}
-    <label>Path mappings (mỗi dòng: from =&gt; to)
+    <label>Path mappings (one per line: from =&gt; to)
       <textarea name="path_mappings" rows="4">{{ form.path_mappings }}</textarea>
     </label>
     {% if field_errors.path_mappings %}<small class="field-error" role="alert">{{ field_errors.path_mappings }}</small>{% endif %}
     <fieldset>
-      <legend>Guardrails (để trống = dùng mặc định)</legend>
+      <legend>Guardrails (leave blank to use defaults)</legend>
       {% for name, default in guardrail_defaults.items() %}
       <label>{{ name }}
         <input type="text" inputmode="numeric" name="{{ name }}" value="{{ form[name] }}" placeholder="{{ default }}">
@@ -35,7 +35,7 @@
       {% endfor %}
       {% if field_errors.guardrails %}<small class="field-error" role="alert">{{ field_errors.guardrails }}</small>{% endif %}
     </fieldset>
-    <button type="submit">Lưu cấu hình</button>
+    <button type="submit">Save settings</button>
   </form>
   {% else %}
   <dl>
@@ -54,33 +54,33 @@
   {% if is_admin %}
   <button type="button" class="secondary"
           hx-post="/app/projects/{{ project.id }}/rotate-key"
-          hx-confirm="Xoay ingest key? Key cũ sẽ ngừng hoạt động ngay."
+          hx-confirm="Rotate the ingest key? The old key will stop working immediately."
           hx-target="body" hx-swap="outerHTML">Xoay key</button>
   {% endif %}
 </section>
 
 <section>
-  <h2>Lỗi</h2>
+  <h2>Errors</h2>
   <table>
-    <thead><tr><th>Tiêu đề</th><th>Trạng thái</th><th>Số lần</th><th>Lần cuối</th><th></th></tr></thead>
+    <thead><tr><th>Title</th><th>Status</th><th>Count</th><th>Last seen</th><th></th></tr></thead>
     <tbody>
     {% for g in groups %}{% with project_id=project.id, message=None %}{% include "partials/error_row.html" %}{% endwith %}
     {% else %}
-    <tr><td colspan="5">Chưa có lỗi nào.</td></tr>
+    <tr><td colspan="5">No errors yet.</td></tr>
     {% endfor %}
     </tbody>
   </table>
   <p>
-    {% if page > 1 %}<a href="/app/projects/{{ project.id }}?page={{ page - 1 }}">Trang trước</a>{% endif %}
-    Trang {{ page }}
-    {% if has_next %}<a href="/app/projects/{{ project.id }}?page={{ page + 1 }}">Trang sau</a>{% endif %}
+    {% if page > 1 %}<a href="/app/projects/{{ project.id }}?page={{ page - 1 }}">Previous page</a>{% endif %}
+    Page {{ page }}
+    {% if has_next %}<a href="/app/projects/{{ project.id }}?page={{ page + 1 }}">Next page</a>{% endif %}
   </p>
 </section>
 
 <section>
-  <h2>Job gần đây</h2>
+  <h2>Recent jobs</h2>
   <table>
-    <thead><tr><th>Job</th><th>Trạng thái</th><th>Lần thử</th><th>Tạo lúc</th><th>PR</th></tr></thead>
+    <thead><tr><th>Job</th><th>Status</th><th>Attempts</th><th>Created</th><th>PR</th></tr></thead>
     <tbody>{% include "partials/job_rows.html" %}</tbody>
   </table>
 </section>

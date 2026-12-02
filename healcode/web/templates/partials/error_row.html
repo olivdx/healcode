@@ -6,10 +6,10 @@
   <td>
     {% set base = "/app/projects/" ~ project_id ~ "/errors/" ~ g.id %}
     {% if g.status.value == "open" %}
-    <button type="button" hx-post="{{ base }}/fix" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Sửa ngay</button>
-    <button type="button" class="secondary" hx-post="{{ base }}/ignore" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Bỏ qua</button>
+    <button type="button" hx-post="{{ base }}/fix" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Fix now</button>
+    <button type="button" class="secondary" hx-post="{{ base }}/ignore" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Ignore</button>
     {% elif g.status.value in ("ignored", "pr_open", "branch_pushed") %}
-    <button type="button" class="secondary" hx-post="{{ base }}/reopen" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Mở lại</button>
+    <button type="button" class="secondary" hx-post="{{ base }}/reopen" hx-target="#group-{{ g.id }}" hx-swap="outerHTML">Reopen</button>
     {% endif %}
   </td>
 </tr>

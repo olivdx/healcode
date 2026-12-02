@@ -1,11 +1,11 @@
 {% if empty %}
-<p>Chọn installation để tải danh sách repo.</p>
+<p>Select an installation to load its repos.</p>
 {% elif error %}
 <p role="alert">{{ error }}</p>
 {% else %}
 <label>Repo
   <select name="repo" hx-get="/app/partials/branches" hx-target="#branch-field" hx-trigger="change" hx-include="[name='installation_id'], this" required>
-    <option value="">-- chọn --</option>
+    <option value="">-- select --</option>
     {% for r in repos %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
   </select>
 </label>

@@ -120,7 +120,7 @@ async def setup_token(
             request,
             "setup.html",
             status_code=403,
-            error="Setup token không đúng. Hãy kiểm tra lại giá trị SETUP_TOKEN trong .env.",
+            error="Incorrect setup token. Check the SETUP_TOKEN value in .env.",
         )
     response = RedirectResponse("/setup", status_code=303)
     response.set_cookie(
@@ -225,9 +225,9 @@ async def github_installed(
                 "error.html",
                 status_code=401,
                 message=(
-                    "Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại tại /app/login; "
-                    "nếu App đã được cài, bấm \"Đồng bộ\" trên trang /app/github "
-                    "để ghi nhận installation."
+                    "Your session has expired. Sign in again at /app/login; "
+                    "if the App is already installed, click \"Sync\" on the /app/github page "
+                    "to record the installation."
                 ),
                 login_link=True,
             )
@@ -239,10 +239,10 @@ async def github_installed(
             "error.html",
             status_code=400,
             message=(
-                "GitHub không trả về installation_id"
-                + (" (setup_action=request: yêu cầu cài đặt đang chờ duyệt)" if setup_action == "request" else "")
-                + ". Chủ sở hữu (owner) của org cần duyệt yêu cầu cài GitHub App; "
-                "sau đó bấm \"Đồng bộ\" trên trang /app/github."
+                "GitHub did not return an installation_id"
+                + (" (setup_action=request: the install request is pending approval)" if setup_action == "request" else "")
+                + ". An org owner needs to approve the GitHub App install request; "
+                "then click \"Sync\" on the /app/github page."
             ),
         )
     try:

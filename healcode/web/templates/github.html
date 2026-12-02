@@ -10,11 +10,11 @@
   <dt>Client ID</dt><dd>{{ cfg.client_id }}</dd>
 </dl>
 {% else %}
-<p role="alert">GitHub App chưa được cấu hình hoặc không khả dụng.</p>
+<p role="alert">The GitHub App is not configured or is unavailable.</p>
 {% endif %}
 <p>
-  {% if install_url %}<a role="button" href="{{ install_url }}" rel="noopener noreferrer">Cài thêm repo</a>{% endif %}
-  <button type="button" class="secondary" hx-post="/app/github/sync" hx-target="#installations" hx-swap="outerHTML">Đồng bộ</button>
+  {% if install_url %}<a role="button" href="{{ install_url }}" rel="noopener noreferrer">Install on more repos</a>{% endif %}
+  <button type="button" class="secondary" hx-post="/app/github/sync" hx-target="#installations" hx-swap="outerHTML">Sync</button>
 </p>
 <h2>Installations</h2>
 {% include "partials/installations_table.html" %}

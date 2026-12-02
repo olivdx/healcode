@@ -142,11 +142,11 @@ async def callback(
     except HTTPException as exc:
         if exc.status_code == 403:
             message = (
-                f"Bạn không thuộc org {settings.allowed_github_org} hoặc GitHub App "
-                "chưa được cài trên org này. Hãy nhờ owner của org kiểm tra rồi thử lại."
+                f"You are not a member of the {settings.allowed_github_org} org, or the GitHub App "
+                "is not installed on this org. Ask an org owner to check, then try again."
             )
         elif exc.status_code == 401:
-            message = "Đăng nhập GitHub thất bại. Hãy thử đăng nhập lại."
+            message = "GitHub sign-in failed. Please try again."
         else:
             raise
         response = await render(request, "error.html", status_code=exc.status_code, message=message)

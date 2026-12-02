@@ -112,7 +112,7 @@ def create_app(
                 request,
                 "error.html",
                 status_code=503,
-                message="Cấu hình GitHub App hiện không khả dụng.",
+                message="The GitHub App configuration is currently unavailable.",
             )
         return JSONResponse(status_code=503, content={"detail": "github app config unavailable"})
 

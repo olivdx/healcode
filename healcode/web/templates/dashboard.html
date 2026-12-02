@@ -2,10 +2,10 @@
 {% block title %}Dashboard · HealCode{% endblock %}
 {% block content %}
 <h1>Project</h1>
-{% if user.role.value == "admin" %}<p><a role="button" href="/app/projects/new">Tạo project</a></p>{% endif %}
+{% if user.role.value == "admin" %}<p><a role="button" href="/app/projects/new">New project</a></p>{% endif %}
 {% if rows %}
 <table>
-  <thead><tr><th>Tên</th><th>Repo</th><th>Base branch</th><th>Mode</th><th>Nhóm lỗi mở</th><th>Job gần nhất</th></tr></thead>
+  <thead><tr><th>Name</th><th>Repo</th><th>Base branch</th><th>Mode</th><th>Open error groups</th><th>Latest job</th></tr></thead>
   <tbody>
   {% for r in rows %}
     <tr>
@@ -20,6 +20,6 @@
   </tbody>
 </table>
 {% else %}
-<p>Chưa có project nào.</p>
+<p>No projects yet.</p>
 {% endif %}
 {% endblock %}

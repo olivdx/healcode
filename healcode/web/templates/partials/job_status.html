@@ -1,15 +1,15 @@
 <div id="job-status"{% if active %} hx-get="/app/jobs/{{ job.id }}/status" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
   <dl>
-    <dt>Trạng thái</dt><dd>{{ job.state.value }}</dd>
+    <dt>Status</dt><dd>{{ job.state.value }}</dd>
     <dt>Branch</dt><dd>{{ job.branch or "-" }}</dd>
     <dt>Base SHA</dt><dd>{{ job.base_sha or "-" }}</dd>
     <dt>PR</dt>
     <dd>{% if job.pr_url is safe_pr_url %}<a href="{{ job.pr_url }}" rel="noopener noreferrer">{{ job.pr_url }}</a>{% else %}-{% endif %}</dd>
-    {% if job.failure_reason %}<dt>Lý do thất bại</dt><dd>{{ job.failure_reason }}</dd>{% endif %}
+    {% if job.failure_reason %}<dt>Failure reason</dt><dd>{{ job.failure_reason }}</dd>{% endif %}
   </dl>
   <div>
     {% if can_cancel %}
-    <button type="button" class="secondary" hx-post="/app/jobs/{{ job.id }}/cancel" hx-target="#job-feedback" hx-swap="innerHTML" hx-confirm="Huỷ job này?">Cancel</button>
+    <button type="button" class="secondary" hx-post="/app/jobs/{{ job.id }}/cancel" hx-target="#job-feedback" hx-swap="innerHTML" hx-confirm="Cancel this job?">Cancel</button>
     {% endif %}
     {% if can_retry %}
     <button type="button" hx-post="/app/jobs/{{ job.id }}/retry" hx-target="#job-feedback" hx-swap="innerHTML">Retry</button>

@@ -182,7 +182,7 @@ async def test_happy_path_opens_draft_pr(session_factory, make_deps, remote_repo
     for needle in (
         "division by zero in total()",
         "divide by the number of items",
-        "⚠️ Chưa được kiểm chứng bằng cách chạy code",
+        "⚠️ Not verified by running code.",
         str(job_id),
     ):
         assert needle in pr["body"]

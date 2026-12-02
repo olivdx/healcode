@@ -114,7 +114,7 @@ async def test_repo_partial_lists_installation_repos(ctx, session_factory):
     r = await ctx.client.get("/app/partials/repos?installation_id=7")
     assert r.status_code == 200 and "secret-detail" not in r.text and "alert" in r.text
     r = await ctx.client.get("/app/partials/branches?installation_id=7&repo=bad repo")
-    assert r.status_code == 200 and 'role="alert"' in r.text and "Repo không hợp lệ" in r.text
+    assert r.status_code == 200 and 'role="alert"' in r.text and "Invalid repo" in r.text
 
 
 async def test_branch_partial_defaults_main(ctx, session_factory):

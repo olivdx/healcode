@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 {% if broken %}
-<h1>Lỗi cấu hình</h1>
-<p>Cấu hình GitHub App không giải mã được — kiểm tra SECRETS_KEY.</p>
+<h1>Configuration error</h1>
+<p>The GitHub App configuration could not be decrypted. Check SECRETS_KEY.</p>
 {% else %}
-<h1>Chưa cấu hình</h1>
-<p>GitHub App chưa được cấu hình — mở <a href="/setup">/setup</a>.</p>
+<h1>Not configured</h1>
+<p>The GitHub App is not configured. Open <a href="/setup">/setup</a>.</p>
 {% endif %}
 {% endblock %}

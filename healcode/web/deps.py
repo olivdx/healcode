@@ -28,5 +28,5 @@ async def ui_user(request: Request, session: AsyncSession = Depends(get_session)
 
 async def ui_admin(user: User = Depends(ui_user)) -> User:
     if user.role != Role.admin:
-        raise UiError(403, "Chỉ quản trị viên mới truy cập được trang này.")
+        raise UiError(403, "Only administrators can access this page.")
     return user

@@ -64,7 +64,7 @@ logger = logging.getLogger(__name__)
 JOB_TIMEOUT_S = 1800
 LOCK_TTL_S = JOB_TIMEOUT_S + 120
 PR_LABELS = ["healcode:unverified"]
-UNVERIFIED_LINE = "⚠️ Chưa được kiểm chứng bằng cách chạy code"
+UNVERIFIED_LINE = "⚠️ Not verified by running code."
 NO_FRAMES_REASON = "no in-app frames found in repository"
 CANCELLED_REASON = "cancelled or timed out"
 DEFERRED_TOO_LONG_REASON = "project busy: deferred too long"
@@ -334,13 +334,13 @@ def _render_body(job_id: UUID, proposal: FixProposal, attempts: int, error_title
         [
             f"## HealCode: {error_title}",
             "",
-            "### Root cause / Nguyên nhân",
+            "### Root cause",
             proposal.root_cause,
             "",
-            "### Summary / Tóm tắt",
+            "### Summary",
             proposal.summary,
             "",
-            f"Attempts / Số lần thử: {attempts}",
+            f"Attempts: {attempts}",
             "",
             UNVERIFIED_LINE,
             "",

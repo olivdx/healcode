@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,7 +20,7 @@
         <li>
           <form method="post" action="/app/logout">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="link">Đăng xuất ({{ user.login }})</button>
+            <button type="submit" class="link">Sign out ({{ user.login }})</button>
           </form>
         </li>
       </ul>
