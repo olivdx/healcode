@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}GitHub · HealCode{% endblock %}
+{% block content %}
+<h1>GitHub App</h1>
+{% if cfg %}
+<dl>
+  <dt>Slug</dt><dd>{{ cfg.slug or "-" }}</dd>
+  <dt>Owner</dt><dd>{{ cfg.owner_login or "-" }}</dd>
+  <dt>App ID</dt><dd>{{ cfg.app_id }}</dd>
+  <dt>Client ID</dt><dd>{{ cfg.client_id }}</dd>
+</dl>
+{% else %}
+<p role="alert">GitHub App chưa được cấu hình hoặc không khả dụng.</p>
+{% endif %}
+<p>
+  {% if install_url %}<a role="button" href="{{ install_url }}" rel="noopener noreferrer">Cài thêm repo</a>{% endif %}
+  <button type="button" class="secondary" hx-post="/app/github/sync" hx-target="#installations" hx-swap="outerHTML">Đồng bộ</button>
+</p>
+<h2>Installations</h2>
+{% include "partials/installations_table.html" %}
+{% endblock %}

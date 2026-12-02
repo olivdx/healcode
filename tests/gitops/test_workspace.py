@@ -1,0 +1,175 @@
+import subprocess
+import uuid
+
+import pytest
+
+from healcode.gitops.workspace import BaseBranchNotFound, GitError, GitWorkspace
+
+
+def _git(*args, cwd=None) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def ws(tmp_path, remote_repo):
+    w = GitWorkspace(tmp_path / "ws", remote_repo, None)
+    w.ensure_mirror()
+    return w
+
+
+def test_add_worktree_creates_branch_from_base(ws, remote_repo_path):
+    path, base_sha = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-1")
+    main_sha = _git("rev-parse", "refs/heads/main", cwd=remote_repo_path)
+    assert base_sha == main_sha
+    assert _git("rev-parse", "HEAD", cwd=path) == main_sha
+    assert _git("branch", "--show-current", cwd=path) == "healcode/fix-1"
+    # idempotent mirror refresh
+    ws.ensure_mirror()
+
+
+def test_add_worktree_missing_base_raises(ws):
+    with pytest.raises(BaseBranchNotFound):
+        ws.add_worktree(uuid.uuid4(), "nope", "healcode/x")
+
+
+def test_commit_and_push_creates_remote_branch(ws, remote_repo_path):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-2")
+    (path / "app.py").write_text("def total(xs):\n    return sum(xs)\n", newline="\n")
+    d = ws.diff(path)
+    assert "-    return sum(xs) / 0" in d
+    assert "+    return sum(xs)" in d
+    sha = ws.commit_all(path, "fix: total")
+    assert len(sha) == 40
+    ws.push(path, "healcode/fix-2")
+    out = _git("ls-remote", "--heads", str(remote_repo_path), "healcode/fix-2")
+    assert out.split()[0] == sha
+    assert "healcode[bot]" in _git("log", "-1", "--format=%an <%ae>", cwd=path)
+
+
+def test_commit_nothing_raises(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-3")
+    with pytest.raises(GitError, match="nothing to commit"):
+        ws.commit_all(path, "noop")
+
+
+def test_auth_header_not_persisted(tmp_path, remote_repo):
+    root = tmp_path / "ws"
+    w = GitWorkspace(root, remote_repo, "Authorization: Basic SECRETTOKEN")
+    w.ensure_mirror()
+    path, _ = w.add_worktree(uuid.uuid4(), "main", "healcode/fix-4")
+    (path / "app.py").write_text("x = 1\n")
+    w.commit_all(path, "c")
+    w.push(path, "healcode/fix-4")
+    w.ensure_mirror()
+    for f in root.rglob("*"):
+        if f.is_file():
+            assert b"SECRETTOKEN" not in f.read_bytes(), f
+
+
+def test_git_error_message_redacts_auth_header(tmp_path):
+    w = GitWorkspace(
+        tmp_path / "ws", (tmp_path / "missing.git").as_uri(), "Authorization: Basic SECRETTOKEN"
+    )
+    with pytest.raises(GitError) as ei:
+        w.ensure_mirror()
+    assert "SECRETTOKEN" not in str(ei.value)
+    assert "SECRETTOKEN" not in repr(ei.value.args)
+    assert "fetch" in str(ei.value)
+    assert ei.value.__cause__ is None
+
+
+def test_reset_discards_changes(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-5")
+    (path / "app.py").write_text("changed\n")
+    (path / "junk.txt").write_text("junk\n")
+    ws.reset(path)
+    assert "sum(xs) / 0" in (path / "app.py").read_text()
+    assert not (path / "junk.txt").exists()
+    assert ws.diff(path) == ""
+
+
+def test_remove_worktree_idempotent(ws):
+    jid = uuid.uuid4()
+    path, _ = ws.add_worktree(jid, "main", "healcode/fix-6")
+    ws.remove_worktree(jid)
+    assert not path.exists()
+    ws.remove_worktree(jid)
+
+
+def test_reset_after_diff_removes_new_files(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-7")
+    (path / "new.py").write_text("x = 1\n")
+    assert "new.py" in ws.diff(path)
+    ws.reset(path)
+    assert not (path / "new.py").exists()
+    assert ws.diff(path) == ""
+
+
+def test_push_refuses_base_and_bad_branch(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-8")
+    with pytest.raises(GitError):
+        ws.push(path, "main")
+    with pytest.raises(GitError):
+        ws.push(path, "healcode/bad..name")
+
+
+def test_readd_same_branch_and_branch_deleted_on_remove(ws):
+    jid = uuid.uuid4()
+    ws.add_worktree(jid, "main", "healcode/fix-9")
+    ws.remove_worktree(jid)
+    assert _git("-C", str(ws.mirror), "branch", "--list", "healcode/fix-9") == ""
+    path, _ = ws.add_worktree(jid, "main", "healcode/fix-9")
+    assert path.exists()
+
+
+def test_ensure_mirror_repairs_missing_origin_and_wrong_url(tmp_path, remote_repo):
+    w = GitWorkspace(tmp_path / "ws", remote_repo, None)
+    w.mirror.parent.mkdir(parents=True)
+    _git("init", "--bare", str(w.mirror))
+    w.ensure_mirror()
+    assert _git("-C", str(w.mirror), "remote", "get-url", "origin") == remote_repo
+    _git("-C", str(w.mirror), "remote", "set-url", "origin", "file:///nonexistent")
+    w.ensure_mirror()
+    assert _git("-C", str(w.mirror), "remote", "get-url", "origin") == remote_repo
+
+
+@pytest.mark.parametrize("base", ["main~0", "main:app.py", "main^", "main@{1}", ""])
+def test_invalid_base_branch_raises(ws, base):
+    with pytest.raises(BaseBranchNotFound):
+        ws.add_worktree(uuid.uuid4(), base, "healcode/x")
+
+
+@pytest.mark.parametrize("var", ["GIT_TRACE", "GIT_TRACE2_EVENT", "GIT_TRACE_CURL"])
+def test_host_git_trace_does_not_receive_header(tmp_path, monkeypatch, var):
+    trace = tmp_path / "trace.log"
+    monkeypatch.setenv(var, str(trace))
+    w = GitWorkspace(
+        tmp_path / "ws", "https://127.0.0.1:9/x.git", "Authorization: Basic SECRETTOKEN"
+    )
+    with pytest.raises(GitError) as ei:
+        w.ensure_mirror()
+    assert "SECRETTOKEN" not in str(ei.value)
+    assert not trace.exists() or b"SECRETTOKEN" not in trace.read_bytes()
+
+
+def test_network_ops_get_long_timeout_local_ops_short(tmp_path, monkeypatch):
+    import healcode.gitops.workspace as ws_mod
+
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw["timeout"]))
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(ws_mod.subprocess, "run", fake_run)
+    w = GitWorkspace(tmp_path / "ws", "https://github.com/o/r.git", "AUTHORIZATION: basic x")
+    w._git("-C", "m", "fetch", "origin", auth=True)
+    w._git("-C", "wt", "push", "origin", "x", auth=True)
+    w._git("-C", "wt", "status")
+    w._git("-C", "m", "worktree", "prune")
+    timeouts = {cmd[cmd.index("-C") + 2]: t for cmd, t in calls}
+    assert timeouts["fetch"] == timeouts["push"] == ws_mod._NETWORK_TIMEOUT >= 900
+    assert timeouts["status"] == timeouts["worktree"] == ws_mod._TIMEOUT == 120
+    assert ws_mod._LOCK_TIMEOUT > ws_mod._NETWORK_TIMEOUT

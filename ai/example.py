@@ -16,12 +16,15 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 async def main():
+    GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY")
+    if not GOOGLE_API_KEY:
+        raise SystemExit("GOOGLE_API_KEY is required")
     # Model configurations (ensure API keys are set as environment variables or directly)
     model_configs = {
         "google_gemini": {
             "name": "gemini-1.5-flash-latest",
             "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent",
-            "api_key": os.environ.get("GOOGLE_API_KEY", "AIzaSyCFlTu-ffPkQyHkh3noVgoXcCGNOgRtif0")
+            "api_key": GOOGLE_API_KEY
         }
         # Add more models here if needed, e.g., OpenAI
         # "openai": {

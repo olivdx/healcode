@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Tạo project · HealCode{% endblock %}
+{% block content %}
+<h1>Tạo project</h1>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if not installations %}
+<p>Chưa có installation nào khả dụng.
+{% if install_url %}<a href="{{ install_url }}">Cài GitHub App</a>{% else %}GitHub App chưa được cấu hình.{% endif %}</p>
+{% else %}
+<form method="post" action="/app/projects">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label>Installation
+    <select name="installation_id" hx-get="/app/partials/repos" hx-target="#repo-field" hx-trigger="load, change" hx-include="this">
+      <option value="">-- chọn --</option>
+      {% for i in installations %}
+      <option value="{{ i.id }}"{% if form.installation_id == i.id|string %} selected{% endif %}>{{ i.account_login }} ({{ i.id }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <div id="repo-field"><p>Chọn installation để tải danh sách repo.</p></div>
+  <div id="branch-field"></div>
+  <label>Tên project
+    <input type="text" name="name" maxlength="255" value="{{ form.name or '' }}" required>
+  </label>
+  <label>Mode
+    <select name="mode">
+      <option value="pr"{% if form.mode != "branch_only" %} selected{% endif %}>pr</option>
+      <option value="branch_only"{% if form.mode == "branch_only" %} selected{% endif %}>branch_only</option>
+    </select>
+  </label>
+  <button type="submit">Tạo project</button>
+</form>
+{% endif %}
+{% endblock %}

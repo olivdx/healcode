@@ -1,0 +1,9 @@
+{% if error %}
+<p role="alert">{{ error }}</p>
+{% else %}
+<label>Base branch
+  <select name="base_branch" required>
+    {% for b in branches %}<option value="{{ b }}"{% if b == default %} selected{% endif %}>{{ b }}</option>{% endfor %}
+  </select>
+</label>
+{% endif %}

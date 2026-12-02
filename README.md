@@ -1,309 +1,83 @@
-# Claris - Intelligent Code Improvement System
+# HealCode - Intelligent Code Improvement System
 
-**Claris empowers developers by detecting bugs, suggesting improvements, and applying smart fixes automatically, all while maintaining the spirit of your code.**
+**HealCode empowers developers by detecting bugs, suggesting improvements, and applying smart fixes automatically, all while maintaining the spirit of your code.**
 
 ## Overview
 
-Claris is an advanced AI-powered code improvement system that automatically analyzes your codebase, detects potential issues, and creates pull requests with intelligent fixes and enhancements. Built with a robust Git plugin architecture, Claris seamlessly integrates into your development workflow to maintain code quality without disrupting your coding flow.
+HealCode nhận lỗi runtime qua một endpoint JSON (tích hợp Sentry ở giai đoạn sau), nhờ LLM đề xuất bản sửa, rồi mở **draft PR** để con người xem xét. Code không bao giờ được chạy.
 
-## Key Features
+## Tính năng chính
 
-### **AI-Powered Code Analysis**
-- Intelligent bug detection and code smell identification
-- Context-aware code improvements using advanced AI models (GPT-4/CodeLlama)
-- Maintains your code's original style and intent
+- **Nhận lỗi**: endpoint ingest JSON theo từng project, xác thực bằng ingest key.
+- **AI sinh bản sửa**: LLM trả về các thay đổi dạng search/replace có giới hạn kích thước; path nhạy cảm bị chặn.
+- **Kiểm tra tĩnh**: chỉ kiểm tra cú pháp, không thực thi code.
+- **Git/PR**: push branch `healcode/...` và mở draft PR gắn nhãn `healcode:unverified` qua GitHub App.
+- **Đăng nhập & phân quyền**: GitHub OAuth giới hạn theo org, vai trò admin/member.
 
-### **Automated Code Fixing**
-- ESLint integration for automated code formatting
-- Smart refactoring suggestions
-- Automatic application of best practices
+## Kiến trúc
 
-### **Seamless Git Integration**
-- Multi-provider Git support (GitHub, GitLab, Bitbucket)
-- Automated pull request creation
-- Branch management and conflict resolution
-- Webhook integration for real-time triggers
+### Thành phần chính
 
-### **Advanced Code Search**
-- Zoekt-powered code search engine
-- Fast semantic code discovery
-- Context-aware code analysis
+- **API** (FastAPI): ingest, projects, jobs, đăng nhập GitHub.
+- **Worker** (arq + Redis): xử lý job sửa lỗi bất đồng bộ.
+- **Postgres**: lưu project, job, trạng thái (migrations bằng Alembic).
+- **Git mirror/worktree**: clone mirror và worktree riêng cho từng job.
+- **LLM provider** qua LangChain (cấu hình bằng `LLM_MODEL`).
 
-### **Enterprise-Grade Security**
-- Secure credential management with encryption
-- Role-based access control (RBAC)
-- Audit logging and compliance support
+## Chạy HealCode v2
 
-## Architecture
+HealCode v2 nhận lỗi runtime qua HTTP, nhờ LLM đề xuất bản vá, rồi đẩy branch `healcode/*` và mở **draft PR** gắn nhãn `healcode:unverified` (code không bao giờ được chạy, chỉ kiểm tra cú pháp).
 
-Claris follows a modern microservices architecture with the following core components:
-
-```
-┌─────────────────────────────────────────────────┐
-│                API Layer                        │
-├─────────────────────────────────────────────────┤
-│              Business Logic Layer               │
-├─────────────────────────────────────────────────┤
-│               Data Access Layer                 │
-├─────────────────────────────────────────────────┤
-│              Infrastructure Layer               │
-└─────────────────────────────────────────────────┘
-```
-
-### Core Components
-
-- **Git Operations Engine**: Advanced Git operations with GitPython integration
-- **AI Processing Engine**: Code analysis and improvement generation
-- **Search Engine**: Zoekt-powered code search and indexing
-- **Webhook Processor**: Real-time Git provider event handling
-- **Credentials Manager**: Secure credential storage and management
-- **Build Trigger System**: Automated CI/CD pipeline integration
-
-## Quick Start
-
-### Prerequisites
-
-- Python 3.8+
-- Poetry (for dependency management)
-- Docker & Docker Compose
-- Git
-
-### Installation
-
-1. **Clone the repository:**
+1. **Điền `.env`**: `cp .env.example .env` rồi sửa: `JWT_SECRET`, `SECRETS_KEY` (khoá Fernet, lệnh sinh có trong `.env.example`), `ALLOWED_GITHUB_ORG`, `ADMIN_GITHUB_LOGINS`, `PUBLIC_BASE_URL`, `LLM_MODEL` + API key của provider, và tạm thời bỏ comment `SETUP_TOKEN` (>= 32 ký tự; dòng `SETUP_TOKEN=` để trống sẽ làm app không khởi động). Không cần điền 4 biến `GITHUB_*` (tuỳ chọn/legacy).
+2. **Chạy**: `docker compose up --build` (postgres, redis, migrate, api trên cổng 8000, worker).
+3. **Setup GitHub App trên web**: mở `<PUBLIC_BASE_URL>/setup`, nhập `SETUP_TOKEN`, bấm tạo GitHub App (GitHub sẽ hiện trang xác nhận manifest trên org `ALLOWED_GITHUB_ORG`). Quay lại HealCode, GitHub chuyển tới trang cài đặt: **Install** App lên org/repo cần sửa; trang xác nhận hiện khi cài xong. Sau đó xoá `SETUP_TOKEN` khỏi `.env` (trang `/setup` tự đóng khi App đã được cấu hình). Worker **không cần khởi động lại** sau khi setup: nó đọc cấu hình App từ DB khi cần. Nếu cookie setup hết hạn giữa chừng (sau khi GitHub App đã được tạo trên GitHub nhưng HealCode chưa lưu cấu hình), hãy xoá GitHub App dở dang đó trên GitHub rồi chạy lại `/setup`.
+4. **Đăng nhập** tại `<PUBLIC_BASE_URL>/app/login` bằng GitHub (tài khoản phải thuộc `ALLOWED_GITHUB_ORG`; login nằm trong `ADMIN_GITHUB_LOGINS` là admin).
+5. **Tạo project**: `/app/projects/new` > chọn installation, repo, base branch. Trang kết quả hiện `ingest_url` và `ingest_key` (chỉ hiện một lần).
+6. **Gửi thử một lỗi**:
    ```bash
-   git clone <repository-url>
-   cd claris
+   curl -X POST "$INGEST_URL" \
+     -H "Authorization: Bearer $INGEST_KEY" -H "Content-Type: application/json" \
+     -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},
+          "stacktrace":[{"filename":"app.py","lineno":2,"function":"total"}]}'
    ```
+   Trả về `202` cùng `job_id`; mở `/app/jobs/<job_id>` cho tới khi trạng thái là `PR_OPENED` (draft PR gắn nhãn `healcode:unverified`).
 
-2. **Install dependencies:**
-   ```bash
-   poetry install
-   ```
+Quyền của GitHub App (manifest tự đặt): Contents, Pull requests, Issues *Read & write*, Metadata *Read*, Members *Read*. **App tạo trước khi có quyền `members: read`** cần được thêm quyền này (GitHub > Settings > Developer settings > GitHub Apps > Permissions & events > Organization permissions > Members: Read-only) rồi org owner chấp nhận yêu cầu cập nhật quyền ở trang cài đặt App.
 
-3. **Set up environment:**
-   ```bash
-   cp .env.example .env
-   # Edit .env with your configuration
-   ```
+**LLM bị giới hạn/quá tải**: khi provider trả về 429 (rate limit/hết quota), 503/529 (quá tải) hoặc gọi LLM quá 120 giây, job không bị đánh dấu thất bại và không bị tính là một lần thử: job quay về `QUEUED` rồi tự chạy lại sau khoảng thời gian provider gợi ý (10–600 giây, mặc định 60 giây), tối đa khoảng 80 lần trước khi bị huỷ với lý do `LLM unavailable: deferred too long`. Retry nội bộ của thư viện LLM đã được tắt (mỗi lần gọi chỉ gửi đúng một request), nên với gói miễn phí (ví dụ Gemini 5 request/phút) job chỉ phải chờ lâu hơn chứ không đốt quota.
 
-4. **Start the services:**
-   ```bash
-   docker-compose up -d
-   ```
+Lưu ý khi dùng nút **Mở lại** trên một lỗi: HealCode không đóng PR/branch trước đó trên GitHub, hãy đóng thủ công nếu không cần nữa.
 
-5. **Run the API server:**
-   ```bash
-   poetry run uvicorn gitplugin.api.main:app --host 0.0.0.0 --port 8000 --reload
-   ```
+Cấu hình bằng biến môi trường `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` vẫn được hỗ trợ như phương án dự phòng khi DB chưa có App.
 
-### First Steps
+Lưu ý: ngoài docker compose, worker đọc `REDIS_URL` từ biến môi trường của tiến trình (không đọc từ `.env`); và `POSTGRES_PASSWORD` phải an toàn khi nhúng vào URL (chỉ chữ/số, không có `@ : / ?`).
 
-1. **Create credentials for your Git provider:**
-   ```bash
-   curl --location 'http://localhost:8000/credentials' \
-   --header 'Content-Type: application/json' \
-   --data '{
-       "name": "my-github",
-       "type": "token",
-       "token": "your_github_token"
-   }'
-   ```
+## Phát triển cục bộ
 
-2. **Set up a repository:**
-   ```bash
-   curl --location 'http://localhost:8000/git/setup' \
-   --header 'Content-Type: application/json' \
-   --data '{
-       "repo_url": "https://github.com/your-org/your-repo.git",
-       "credential_name": "my-github",
-       "workspace_path": "./workspace"
-   }'
-   ```
-
-3. **Check repository status:**
-   ```bash
-   curl 'http://localhost:8000/git/status?workspace_path=./workspace'
-   ```
-
-## API Documentation
-
-### Health Check
-```bash
-GET /health
-```
-
-### Credentials Management
-```bash
-POST /credentials          # Create credential
-GET /credentials           # List credentials
-DELETE /credentials/{name} # Delete credential
-```
-
-### Git Operations
-```bash
-POST /git/setup           # Setup repository
-POST /git/pull            # Pull changes
-POST /git/commit          # Commit changes
-POST /git/push            # Push changes
-GET /git/status           # Get repository status
-POST /git/branch/create   # Create branch
-POST /git/branch/switch   # Switch branch
-```
-
-### Advanced Workflows
-```bash
-POST /git/workflow/complete  # Complete Git workflow (branch + commit + PR)
-POST /git/pull-request       # Create pull request
-```
-
-## Configuration
-
-### Environment Variables
+Yêu cầu: Python 3.11+, Poetry, Docker & Docker Compose, Git.
 
 ```bash
-# Database Configuration
-DATABASE_URL=postgresql://user:pass@localhost:5432/claris
-
-# Redis Configuration
-REDIS_URL=redis://localhost:6379
-
-# Security
-SECRET_KEY=your_secret_key_here
-
-# AI Service Configuration
-OPENAI_API_KEY=your_openai_api_key
-AI_MODEL=gpt-4
-
-# Git Configuration
-DEFAULT_BRANCH=main
-WORKSPACE_BASE_PATH=./workspaces
+git clone <repository-url>
+cd healcode
+poetry install
+cp .env.example .env   # điền cấu hình, xem mục "Chạy HealCode v2"
+make test              # poetry run pytest
+make up                # docker compose up --build
+make migrate           # alembic upgrade head (chạy ngoài docker)
 ```
 
-### Docker Deployment
-
-```yaml
-# docker-compose.yml
-version: '3.8'
-services:
-  claris-api:
-    build: .
-    ports:
-      - "8000:8000"
-    environment:
-      - DATABASE_URL=postgresql://user:pass@postgres:5432/claris
-    depends_on:
-      - postgres
-      - redis
-```
-
-## Workflow
-
-### Automatic Code Improvement Process
-
-1. **Code Detection**: Monitor repositories for changes via webhooks or polling
-2. **Code Analysis**: Use Zoekt search to find relevant code context
-3. **AI Processing**: Analyze code and generate improvements using AI models
-4. **Code Formatting**: Apply ESLint fixes and formatting
-5. **Git Operations**: Create branch, commit changes, and push to remote
-6. **Pull Request**: Automatically create PR with improvements
-
-### Request Processing Flow
-
-```mermaid
-flowchart TD
-    START([Start]) --> REQ["Receive API request"]
-    REQ --> SEARCH["Zoekt Search<br/>Find related code"]
-    SEARCH --> AIPROCESS["AI Processing<br/>Generate improvements"]
-    AIPROCESS --> ESLINT["ESLint --fix<br/>Format code"]
-    ESLINT --> BRANCH["Create new Git branch"]
-    BRANCH --> COMMIT["Commit changes"]
-    COMMIT --> PUSH["Push to remote"]
-    PUSH --> CREATEPR["Create Pull Request"]
-    CREATEPR --> SUCCESS["Return PR URL"]
-```
-
-## Development
-
-### Project Structure
+## Cấu trúc thư mục
 
 ```
-claris/
-├── gitplugin/              # Main Python package
-│   ├── api/               # FastAPI application
-│   │   ├── main.py        # API entry point
-│   │   ├── middleware.py  # Custom middleware
-│   │   └── routes/        # API route modules
-│   ├── core/              # Core business logic
-│   │   ├── credentials.py # Credential management
-│   │   ├── git_operations.py # Git operations
-│   │   └── workspace.py   # Workspace management
-├── architecture/          # System architecture docs
-├── docker/               # Docker configurations
-├── scripts/              # Utility scripts
-└── tests/               # Test suite
+healcode/
+├── healcode/        # HealCode v2: API, ingest, worker, gitops, fixer
+├── migrations/      # Alembic migrations
+├── ai/ editor/ indexer/   # module dùng chung / sẽ tái sử dụng ở giai đoạn sau
+├── architecture/    # tài liệu kiến trúc (lịch sử)
+├── docker/          # healcode.Dockerfile
+├── tests/           # bộ test
+└── docker-compose.yml
 ```
-
-### Running Tests
-
-```bash
-# Run all tests
-poetry run pytest
-
-# Run with coverage
-poetry run pytest --cov=gitplugin
-
-# Run specific test file
-poetry run pytest tests/test_git_operations.py
-```
-
-### Code Quality
-
-```bash
-# Format code
-poetry run black gitplugin/
-
-# Lint code
-poetry run flake8 gitplugin/
-
-# Type checking
-poetry run mypy gitplugin/
-```
-
-## Security
-
-### Authentication & Authorization
-- API key-based authentication
-- Role-based access control (RBAC)
-- Secure credential storage with encryption
-
-### Data Protection
-- Encryption at rest for sensitive data
-- TLS/SSL for data in transit
-- Audit logging for compliance
-
-### Network Security
-- IP whitelisting for webhooks
-- Rate limiting
-- DDoS protection
-
-## Monitoring
-
-### Health Checks
-- `/health` - System health status
-- `/ready` - Readiness probe for Kubernetes
-- Component-level health monitoring
-
-### Metrics
-- Build trigger metrics
-- Git operation performance
-- Webhook processing statistics
-- AI processing latency
-
-### Logging
-- Structured logging with JSON format
-- Audit trail for security events
-- Performance monitoring
 
 ## 🤝 Contributing
 
@@ -317,21 +91,20 @@ We welcome contributions! Please see our [Contributing Guidelines](CONTRIBUTING.
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+Dự án phát hành theo giấy phép MIT.
 
 ## 🆘 Support
 
 - **Documentation**: [Full Documentation](docs/)
-- **Issues**: [GitHub Issues](https://github.com/your-org/claris/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/your-org/claris/discussions)
+- **Issues**: [GitHub Issues](https://github.com/your-org/healcode/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/your-org/healcode/discussions)
 
 ## Acknowledgments
 
 - Built with [FastAPI](https://fastapi.tiangolo.com/)
-- Powered by [GitPython](https://gitpython.readthedocs.io/)
-- Search powered by [Zoekt](https://github.com/google/zoekt)
-- AI integration with OpenAI GPT models
+- Task queue by [arq](https://arq-docs.helpmanual.io/)
+- LLM integration via [LangChain](https://www.langchain.com/)
 
 ---
 
-**Claris** - Making your code crystal clear, one commit at a time! 💎✨
+**HealCode** - Making your code crystal clear, one commit at a time! 💎✨
