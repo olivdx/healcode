@@ -11,7 +11,9 @@ class FakeGitHub:
         self.repos = repos if repos is not None else ["test-org/app", "test-org/other"]
         self.branches = branches if branches is not None else ["dev", "main"]
         self.fail = fail
-        self.app_config = SimpleNamespace(slug="healcode-test")
+        self.app_config = SimpleNamespace(
+            slug="healcode-test", owner_login="test-org", app_id=4242, client_id="Iv1.public"
+        )
 
     async def ensure_config(self):
         return self.app_config

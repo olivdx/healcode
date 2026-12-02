@@ -16,7 +16,7 @@ from healcode.config import get_settings
 from healcode.logging import configure_logging
 from healcode.db.session import make_engine, make_session_factory
 from healcode.fixer.llm import LangChainLLM
-from healcode.gitops.provider import GitHubAppProvider
+from healcode.github_app.provider import ConfiguredGitHubProvider
 from healcode.db.models import JobState
 from healcode.worker.job import (
     JOB_TIMEOUT_S,
@@ -79,13 +79,14 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     http = httpx.AsyncClient(timeout=30.0)
     engine = make_engine(settings.database_url)
+    session_factory = make_session_factory(engine)
     ctx["http"] = http
     ctx["engine"] = engine
     ctx["deps"] = WorkerDeps(
-        session_factory=make_session_factory(engine),
-        provider=GitHubAppProvider(
-            settings.github_app_id, settings.github_app_private_key, http
-        ),
+        session_factory=session_factory,
+        # Resolves the GitHub App from the DB (or env) on first use, so setup through
+        # the web UI takes effect without restarting the worker.
+        provider=ConfiguredGitHubProvider(session_factory, settings, http),
         llm=LangChainLLM(settings.llm_model),
         locker=RedisLocker(ctx["redis"]),
         workspace_root=settings.workspace_root,

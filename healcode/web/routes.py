@@ -157,9 +157,9 @@ async def _public_app(request: Request) -> tuple[dict[str, object] | None, str |
         return None, None
     info = {
         "slug": cfg.slug,
-        "owner_login": getattr(cfg, "owner_login", None),
-        "app_id": getattr(cfg, "app_id", None),
-        "client_id": getattr(cfg, "client_id", None),
+        "owner_login": cfg.owner_login,
+        "app_id": cfg.app_id,
+        "client_id": cfg.client_id,
     }
     url = (
         f"https://github.com/apps/{cfg.slug}/installations/new"

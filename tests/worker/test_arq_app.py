@@ -186,3 +186,63 @@ async def test_rerun_of_queued_job_runs_normally(monkeypatch, session_factory, t
     ctx = {"deps": _deps(session_factory, tmp_path), "job_try": 5}
     assert await arq_app.fix_job(ctx, str(jid)) == JobState.PR_OPENED.value
     assert seen == [jid]
+
+
+async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
+    from cryptography.fernet import Fernet
+
+    from healcode.config import Settings
+    from healcode.github_app.provider import ConfiguredGitHubProvider
+
+    settings = Settings(
+        _env_file=None,
+        secrets_key=Fernet.generate_key().decode(),
+        jwt_secret="j" * 40,
+        database_url=f"sqlite+aiosqlite:///{tmp_path}/w.db",
+        allowed_github_org="test-org",
+        admin_github_logins=["admin"],
+        llm_model="anthropic:claude-sonnet-4-5",
+        public_base_url="http://localhost:8000",
+        workspace_root=tmp_path / "ws",
+    )
+    monkeypatch.setattr(arq_app, "get_settings", lambda: settings)
+    ctx = {"redis": object()}
+    await arq_app.on_startup(ctx)
+    try:
+        provider = ctx["deps"].provider
+        assert isinstance(provider, ConfiguredGitHubProvider)
+        assert provider._http is ctx["http"]
+    finally:
+        await arq_app.on_shutdown(ctx)
+
+
+async def test_job_fails_when_github_app_not_configured(session_factory, settings, tmp_path):
+    from healcode.db.models import ErrorGroup, FixJob
+    from healcode.github_app.provider import ConfiguredGitHubProvider
+    from healcode.worker.job import InMemoryLocker, WorkerDeps
+
+    import httpx
+
+    jid, gid = await _seed_job(session_factory, JobState.QUEUED)
+    unconfigured = settings.model_copy(
+        update={
+            "github_app_id": None,
+            "github_app_private_key": None,
+            "github_oauth_client_id": None,
+            "github_oauth_client_secret": None,
+        }
+    )
+    async with httpx.AsyncClient() as http:
+        deps = WorkerDeps(
+            session_factory=session_factory,
+            provider=ConfiguredGitHubProvider(session_factory, unconfigured, http),
+            llm=None,
+            locker=InMemoryLocker(),
+            workspace_root=tmp_path / "ws",
+        )
+        out = await arq_app.fix_job({"deps": deps, "job_try": 1}, str(jid))
+    assert out == JobState.FAILED.value
+    async with session_factory() as s:
+        job = await s.get(FixJob, jid)
+        assert job.state == JobState.FAILED
+        assert "github app not configured" in job.failure_reason
