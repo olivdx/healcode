@@ -35,7 +35,9 @@ HealCode v2 nhận lỗi runtime qua HTTP, nhờ LLM đề xuất bản vá, r�
 5. **Tạo project**: `/app/projects/new` > chọn installation, repo, base branch. Trang kết quả hiện `ingest_url` và `ingest_key` (chỉ hiện một lần).
 6. **Gửi thử một lỗi**:
    ```bash
-   curl -X POST "$INGEST_URL"      -H "Authorization: Bearer $INGEST_KEY" -H "Content-Type: application/json"      -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},
+   curl -X POST "$INGEST_URL" \
+     -H "Authorization: Bearer $INGEST_KEY" -H "Content-Type: application/json" \
+     -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},
           "stacktrace":[{"filename":"app.py","lineno":2,"function":"total"}]}'
    ```
    Trả về `202` cùng `job_id`; mở `/app/jobs/<job_id>` cho tới khi trạng thái là `PR_OPENED` (draft PR gắn nhãn `healcode:unverified`).

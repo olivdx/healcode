@@ -214,6 +214,7 @@ async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
         assert provider._http is ctx["http"]
     finally:
         await arq_app.on_shutdown(ctx)
+    assert ctx["http"].is_closed
 
 
 async def test_job_fails_when_github_app_not_configured(session_factory, settings, tmp_path):
