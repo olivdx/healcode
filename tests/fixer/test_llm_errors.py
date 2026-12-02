@@ -223,7 +223,7 @@ async def test_complete_passes_no_retry_kwargs_and_propagates_other_errors(monke
     monkeypatch.setattr(llm_mod, "init_chat_model", fake_init)
     with pytest.raises(ValueError, match="schema problem"):
         await LangChainLLM("anthropic:claude-x").complete("p")
-    assert seen == [("anthropic:claude-x", {"max_retries": 0})]
+    assert seen == [("anthropic:claude-x", {"max_retries": 0, "timeout": 120})]
 
 
 async def test_complete_raises_temporarily_unavailable_without_chain(monkeypatch):
@@ -236,3 +236,85 @@ async def test_complete_raises_temporarily_unavailable_without_chain(monkeypatch
         await LangChainLLM("x:y").complete("p")
     assert ei.value.retry_after_s == 45.4
     assert ei.value.__cause__ is None and ei.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    "model",
+    ["google_genai:gemini-2.5-flash", "anthropic:claude-x", "openai:gpt-4o", "gpt-4o"],
+)
+async def test_provider_timeout_kwarg_matches_timeout_s(monkeypatch, model):
+    seen = []
+
+    class Chat:
+        async def ainvoke(self, prompt):
+            return type("M", (), {"content": "ok"})()
+
+    monkeypatch.setattr(llm_mod, "init_chat_model", lambda m, **kw: seen.append(kw) or Chat())
+    await LangChainLLM(model, timeout_s=300).complete("p")
+    assert seen[0]["timeout"] == 300 and "max_retries" in seen[0]
+
+
+@pytest.mark.parametrize(
+    "cls_path, kwargs",
+    [
+        ("langchain_google_genai.ChatGoogleGenerativeAI", {"google_api_key": "k", "model": "gemini-2.5-flash"}),
+        ("langchain_anthropic.ChatAnthropic", {"api_key": "k", "model": "claude-x"}),
+        ("langchain_openai.ChatOpenAI", {"api_key": "k", "model": "gpt-4o"}),
+    ],
+)
+def test_timeout_kwarg_is_accepted_by_installed_integrations(cls_path, kwargs):
+    import importlib
+
+    mod, name = cls_path.rsplit(".", 1)
+    cls = getattr(importlib.import_module(mod), name)
+    chat = cls(**kwargs, timeout=234, max_retries=1)
+    got = (
+        getattr(chat, "timeout", None)
+        or getattr(chat, "default_request_timeout", None)
+        or getattr(chat, "request_timeout", None)
+    )
+    assert got == 234
+
+
+@pytest.mark.parametrize(
+    "model", ["gemini-2.5-flash", "google_vertexai:gemini-2.5-flash", "ollama:llama3"]
+)
+def test_warns_once_for_provider_without_retry_disabling(model, caplog):
+    with caplog.at_level("WARNING", logger="healcode.fixer.llm"):
+        LangChainLLM(model)
+    warns = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warns) == 1 and model in warns[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    "model", ["google_genai:gemini-2.5-flash", "anthropic:claude-x", "openai:gpt-4o", "gpt-4o"]
+)
+def test_no_warning_for_covered_providers(model, caplog):
+    with caplog.at_level("WARNING", logger="healcode.fixer.llm"):
+        LangChainLLM(model)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+async def test_warning_is_not_repeated_per_call(monkeypatch, caplog):
+    class Chat:
+        async def ainvoke(self, prompt):
+            return type("M", (), {"content": "ok"})()
+
+    monkeypatch.setattr(llm_mod, "init_chat_model", lambda m, **kw: Chat())
+    with caplog.at_level("WARNING", logger="healcode.fixer.llm"):
+        llm = LangChainLLM("gemini-x")
+        await llm.complete("a")
+        await llm.complete("b")
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+async def test_transient_error_has_no_context_and_carries_timeout(monkeypatch):
+    class Chat:
+        async def ainvoke(self, prompt):
+            await asyncio.sleep(1)
+
+    monkeypatch.setattr(llm_mod, "init_chat_model", lambda m, **kw: Chat())
+    with pytest.raises(LLMTemporarilyUnavailable) as ei:
+        await LangChainLLM("x:y", timeout_s=0.01).complete("p")
+    assert ei.value.__context__ is None and ei.value.__cause__ is None
+    assert ei.value.timeout_s == 0.01

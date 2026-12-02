@@ -320,3 +320,31 @@ async def test_last_try_llm_deferral_gives_up_with_llm_reason(monkeypatch, sessi
         assert job.state == JobState.CANCELLED
         assert job.failure_reason == "LLM unavailable: deferred too long (rate limited)"
         assert (await s.get(ErrorGroup, gid)).status == GroupStatus.open
+
+
+async def test_on_startup_passes_llm_timeout_and_context_size(monkeypatch, tmp_path):
+    from cryptography.fernet import Fernet
+
+    from healcode.config import Settings
+
+    settings = Settings(
+        _env_file=None,
+        secrets_key=Fernet.generate_key().decode(),
+        jwt_secret="j" * 40,
+        database_url=f"sqlite+aiosqlite:///{tmp_path}/w2.db",
+        allowed_github_org="test-org",
+        admin_github_logins=["admin"],
+        llm_model="anthropic:claude-sonnet-4-5",
+        public_base_url="http://localhost:8000",
+        workspace_root=tmp_path / "ws",
+        llm_timeout_s=77,
+        llm_max_context_chars=12_345,
+    )
+    monkeypatch.setattr(arq_app, "get_settings", lambda: settings)
+    ctx = {"redis": object()}
+    await arq_app.on_startup(ctx)
+    try:
+        assert ctx["deps"].llm._timeout_s == 77
+        assert ctx["deps"].max_context_chars == 12_345
+    finally:
+        await arq_app.on_shutdown(ctx)

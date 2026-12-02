@@ -97,3 +97,35 @@ def test_setup_token_min_length():
     assert make(setup_token="t" * 32).setup_token == "t" * 32
     with pytest.raises(ValidationError):
         make(setup_token="t" * 31)
+
+
+def test_llm_tuning_defaults():
+    s = make()
+    assert s.llm_timeout_s == 300
+    assert s.llm_max_context_chars == 60_000
+
+
+def test_llm_tuning_from_env(monkeypatch):
+    monkeypatch.setenv("LLM_TIMEOUT_S", "45.5")
+    monkeypatch.setenv("LLM_MAX_CONTEXT_CHARS", "120000")
+    s = make()
+    assert s.llm_timeout_s == 45.5
+    assert s.llm_max_context_chars == 120_000
+
+
+@pytest.mark.parametrize("value", [9.9, 1800.1, 0, -1])
+def test_llm_timeout_out_of_range_rejected(value):
+    with pytest.raises(ValidationError):
+        make(llm_timeout_s=value)
+
+
+@pytest.mark.parametrize("value", [4_999, 400_001, 0])
+def test_llm_max_context_chars_out_of_range_rejected(value):
+    with pytest.raises(ValidationError):
+        make(llm_max_context_chars=value)
+
+
+@pytest.mark.parametrize("t, c", [(10, 5_000), (1800, 400_000)])
+def test_llm_tuning_bounds_accepted(t, c):
+    s = make(llm_timeout_s=t, llm_max_context_chars=c)
+    assert (s.llm_timeout_s, s.llm_max_context_chars) == (t, c)

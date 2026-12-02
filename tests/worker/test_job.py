@@ -816,3 +816,108 @@ async def test_llm_unavailable_on_changed_job_does_not_defer(
 )
 def test_llm_defer_delay_is_clamped(retry_after, delay):
     assert llm_defer_delay(retry_after) == delay
+
+
+# -- LLM timeouts consume an attempt ------------------------------------------------
+
+
+def _timed_out(n=300):
+    return LLMTemporarilyUnavailable(None, "timed out (TimeoutError)", "timed out", timeout_s=n)
+
+
+def _overloaded():
+    return LLMTemporarilyUnavailable(
+        None, "provider overloaded (ServiceUnavailable)", "provider overloaded"
+    )
+
+
+async def _set_max_attempts(session_factory, group, n):
+    async with session_factory() as s:
+        await s.execute(
+            update(Project).where(Project.id == group.project_id).values(guardrails={"max_attempts": n})
+        )
+        await s.commit()
+
+
+async def test_first_timeout_records_attempt_and_defers(session_factory, make_deps):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([_timed_out(300)])
+    with pytest.raises(Deferred) as ei:
+        await run_fix_job(job_id, deps)
+    assert ei.value.delay_s == 60
+    job, grp, attempts = await _load(session_factory, job_id)
+    assert job.state == JobState.QUEUED and job.attempts == 1
+    assert [a.n for a in attempts] == [1]
+    assert attempts[0].error == "LLM timed out after 300s"
+    assert attempts[0].proposal is None and attempts[0].patch_diff is None
+    assert grp.status == GroupStatus.fixing
+
+
+async def test_timeout_on_last_attempt_ends_needs_human(session_factory, make_deps):
+    job_id, group = await _seed(session_factory)
+    await _set_max_attempts(session_factory, group, 2)
+    deps = make_deps([_timed_out(300), _timed_out(300)])
+    with pytest.raises(Deferred):
+        await run_fix_job(job_id, deps)
+    deps.llm = type(deps.llm)([_timed_out(300)])
+    assert await run_fix_job(job_id, deps) == JobState.NEEDS_HUMAN
+    job, grp, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
+    assert job.failure_reason == (
+        "LLM timed out 2 times (timeout 300s); consider a faster model or a larger LLM_TIMEOUT_S"
+    )
+    assert job.finished_at is not None and grp.status == GroupStatus.open
+    assert not _worktree(deps, job_id).exists()
+
+
+async def test_overload_does_not_consume_attempt(session_factory, make_deps):
+    job_id, group = await _seed(session_factory)
+    await _set_max_attempts(session_factory, group, 2)
+    deps = make_deps([_overloaded()])
+    with pytest.raises(Deferred):
+        await run_fix_job(job_id, deps)
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 0 and attempts == []
+
+
+async def test_timeout_then_success_resumes_at_next_attempt(session_factory, make_deps):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([_timed_out()])
+    with pytest.raises(Deferred):
+        await run_fix_job(job_id, deps)
+    deps.llm = type(deps.llm)([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
+    assert attempts[1].error is None
+    assert "previous_attempt_error" not in deps.llm.prompts[0]
+    assert "timed out" not in deps.llm.prompts[0]
+
+
+async def test_previous_error_skips_timeout_attempts(session_factory, make_deps):
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([BAD_SEARCH, _timed_out()])
+    with pytest.raises(Deferred):
+        await run_fix_job(job_id, deps)
+    deps.llm = type(deps.llm)([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    prompt = deps.llm.prompts[0]
+    assert "search text not found" in prompt  # the real patch error is still fed back
+    assert "timed out" not in prompt
+
+
+async def test_max_context_chars_is_passed_to_build_context(session_factory, make_deps, monkeypatch):
+    from healcode.worker import job as job_mod
+
+    seen = []
+    real = job_mod.build_context
+    monkeypatch.setattr(
+        job_mod,
+        "build_context",
+        lambda w, f, max_chars=60_000: seen.append(max_chars) or real(w, f, max_chars),
+    )
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX])
+    deps.max_context_chars = 7_000
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert seen == [7_000]
