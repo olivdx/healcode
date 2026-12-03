@@ -222,9 +222,11 @@ app.use((err, req, res, next) => {
 
 <section id="paths" class="doc">
   <h2>5. File paths</h2>
-  <p>Emend opens <code>filename</code> inside the repository, so it must be a path <strong>relative to the repository root</strong>. Runtimes usually report absolute paths (<code>/app/billing/service.py</code> in a container). Instead of changing the reporter, add a <strong>path mapping</strong> in the project's settings:</p>
-<pre>{% raw %}[{"from": "/app/", "to": ""}]{% endraw %}</pre>
-  <p>With that mapping, <code>/app/billing/service.py</code> becomes <code>billing/service.py</code>. If the code lives in a subfolder of the repo, use e.g. <code>{"from": "/app/", "to": "backend/"}</code>. The first matching prefix wins.</p>
+  <p>Emend opens <code>filename</code> inside the repository, so it must be a path <strong>relative to the repository root</strong>. Runtimes usually report absolute paths (<code>/app/billing/service.py</code> in a container). Instead of changing the reporter, add a <strong>path mapping</strong>: open the project, and in <em>Settings &gt; Path mappings</em> write one mapping per line as <code>from =&gt; to</code>.</p>
+<pre>/app/ =&gt; /</pre>
+  <p>With that mapping, <code>/app/billing/service.py</code> becomes <code>billing/service.py</code> (a leading slash is always dropped). If the code lives in a subfolder of the repository, map to that folder instead:</p>
+<pre>/app/ =&gt; backend/</pre>
+  <p>Both sides are required, and the first matching prefix wins. Frames whose file is not found in the repository are ignored; if none is found, the job ends as <code>NEEDS_HUMAN</code> with "no in-app frames found in repository".</p>
 </section>
 
 <section id="responses" class="doc">

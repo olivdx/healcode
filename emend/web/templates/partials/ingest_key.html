@@ -1,11 +1,35 @@
-<h1>{{ heading or "Project created" }}</h1>
-<p>Save the ingest key now: it is shown only once.</p>
-<dl>
-  <dt>Ingest URL</dt><dd><code>{{ ingest_url }}</code></dd>
-  <dt>Ingest key</dt><dd><code>{{ ingest_key }}</code></dd>
-</dl>
-<p>Send a test error:</p>
+<div class="page-head">
+  <a class="back-link" href="/app/projects/{{ project.id }}">&larr; Back to project</a>
+  <h1>{{ heading or "Project created" }}</h1>
+  <p class="lede">{{ project.name }} · {{ project.repo_full_name }}</p>
+</div>
+
+<p class="callout"><strong>Save the ingest key now: it is shown only once.</strong> If you lose it, rotate the key from the project page.</p>
+
+<section class="key-card">
+  <h2>Credentials</h2>
+  <dl>
+    <dt>Ingest URL</dt><dd><code>{{ ingest_url }}</code></dd>
+    <dt>Ingest key</dt><dd><code>{{ ingest_key }}</code></dd>
+  </dl>
+</section>
+
+<section class="key-card">
+  <h2>Send a test error</h2>
+  <p class="lede">Run this from a machine that can reach Emend. The error shows up in the project and a fix job starts.</p>
 <pre>curl -X POST "{{ ingest_url }}" \
   -H "Authorization: Bearer {{ ingest_key }}" -H "Content-Type: application/json" \
   -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},"stacktrace":[{"filename":"app.py","lineno":2,"function":"total"}]}'</pre>
-<p><a href="/app/projects/{{ project.id }}">Open project</a></p>
+</section>
+
+<section class="key-card">
+  <h2>Connect your server</h2>
+  <p class="lede">Put both values in the monitored server's environment, then add the reporter for your language from the docs.</p>
+<pre>EMEND_INGEST_URL={{ ingest_url }}
+EMEND_INGEST_KEY={{ ingest_key }}</pre>
+</section>
+
+<div class="actions">
+  <a role="button" href="/app/projects/{{ project.id }}">Open project</a>
+  <a role="button" class="secondary" href="/app/docs">Integration docs</a>
+</div>

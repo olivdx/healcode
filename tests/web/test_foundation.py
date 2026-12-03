@@ -259,3 +259,14 @@ async def test_docs_page_shows_ingest_urls_to_any_user(ctx):
         assert f"/ingest/generic/{ctx.pid}" in r.text
         assert "report_exception" in r.text and "reportError" in r.text
         assert 'href="/app/docs"' in r.text
+
+
+async def test_docs_path_mapping_example_is_accepted_by_the_settings_form(ctx):
+    # The docs must show the syntax the project settings form really takes.
+    from emend.web.routes import _parse_settings
+
+    ctx.client.cookies.set(ctx.cookie, ctx.admin_session)
+    page = (await ctx.client.get("/app/docs")).text
+    assert "/app/ =&gt; /" in page
+    patch, errors = _parse_settings({"base_branch": "main", "mode": "pr", "path_mappings": "/app/ => /"})
+    assert errors == {} and patch is not None

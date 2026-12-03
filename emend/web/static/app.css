@@ -464,6 +464,39 @@ dd { margin: 0; }
 
 .back-link:hover { color: var(--ink); }
 
+/* A short description inside a section, usually right under its title. */
+.canvas section > .lede { margin-bottom: 14px; }
+.canvas section > h2 + .lede { margin-top: -6px; }
+
+.callout {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #fedf89;
+  border-radius: 14px;
+  background: #fffaeb;
+  color: #93370d;
+}
+
+.callout, .key-card { max-width: 920px; }
+
+.key-card dl {
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 12px;
+}
+
+/* Click once to select the whole value. */
+.key-card dd code {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--soft);
+  user-select: all;
+}
+
+.key-card pre { white-space: pre; line-height: 1.6; }
+
 .text-link:link,
 .text-link:visited {
   text-decoration: underline;
