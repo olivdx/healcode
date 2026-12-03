@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 _MAX_DETAIL = 300
 TEST_PROMPT = "Reply with the single word OK."
 TEST_TIMEOUT_S = 30.0
+TEST_MAX_TOKENS = 16
 
 
 class LLMConfigError(Exception):
@@ -197,7 +198,13 @@ async def check_llm_config(
         await session.commit()
         return row
     factory = llm_factory or (
-        lambda c: LangChainLLM(c.model, api_key=c.api_key, timeout_s=TEST_TIMEOUT_S, base_url=c.base_url)
+        lambda c: LangChainLLM(
+            c.model,
+            api_key=c.api_key,
+            timeout_s=TEST_TIMEOUT_S,
+            base_url=c.base_url,
+            max_tokens=TEST_MAX_TOKENS,
+        )
     )
     try:
         await factory(cfg).complete(TEST_PROMPT)

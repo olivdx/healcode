@@ -124,3 +124,20 @@ def test_llm_module_does_not_import_langchain_eagerly():
     r = subprocess.run([sys.executable, "-c", "import sys, emend.fixer.llm; print('langchain' in sys.modules)"],
                        capture_output=True, text=True)
     assert r.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize(
+    "model, key",
+    [("openai:amazon/ergo-1.0", "max_tokens"), ("anthropic:claude-x", "max_tokens"),
+     ("google_genai:gemini-2.5-flash", "max_output_tokens")],
+)
+async def test_max_tokens_caps_the_reply(monkeypatch, model, key):
+    seen = []
+
+    class Chat:
+        async def ainvoke(self, prompt):
+            return type("M", (), {"content": "ok"})()
+
+    monkeypatch.setattr(llm_mod, "init_chat_model", lambda m, **kw: seen.append(kw) or Chat())
+    await LangChainLLM(model, max_tokens=4096).complete("p")
+    assert seen[0][key] == 4096

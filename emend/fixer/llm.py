@@ -365,8 +365,12 @@ class LangChainLLM:
         api_key: str | None = None,
         timeout_s: float = 120,
         base_url: str | None = None,
+        max_tokens: int | None = None,
     ) -> None:
         self._model_name = model
+        # Cap the reply length. Without it some gateways (OpenRouter) reserve credit
+        # for the model's full output window and reject the call with HTTP 402.
+        self._max_tokens = max_tokens
         self._api_key = api_key
         self._base_url = base_url
         self._provider = _provider_of(model)
@@ -394,6 +398,9 @@ class LangChainLLM:
                 kwargs[key_arg] = self._api_key
             if self._base_url and self._provider == "openai":
                 kwargs["base_url"] = self._base_url
+            if self._max_tokens:
+                key = "max_output_tokens" if self._provider == "google_genai" else "max_tokens"
+                kwargs[key] = self._max_tokens
             self._chat = factory(self._model_name, **kwargs)
         if self._provider == "google_genai":
             _disable_google_client_retries(self._chat)

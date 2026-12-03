@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     llm_model: str
     llm_timeout_s: float = Field(default=300, ge=10, le=1800)
     llm_max_context_chars: int = Field(default=60_000, ge=5_000, le=400_000)
+    llm_max_output_tokens: int = Field(default=4096, ge=256, le=200_000)
     workspace_root: Path = Path("var/workspaces")
     public_base_url: str
 

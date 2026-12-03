@@ -95,7 +95,11 @@ async def on_startup(ctx: dict[str, Any]) -> None:
             session_factory,
             settings,
             SecretBox(settings.secrets_key),
-            LangChainLLM(settings.llm_model, timeout_s=settings.llm_timeout_s),
+            LangChainLLM(
+                settings.llm_model,
+                timeout_s=settings.llm_timeout_s,
+                max_tokens=settings.llm_max_output_tokens,
+            ),
         ),
         locker=RedisLocker(ctx["redis"]),
         workspace_root=settings.workspace_root,
