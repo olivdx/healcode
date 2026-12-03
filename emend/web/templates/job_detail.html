@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Job · Emend{% endblock %}
+{% block content %}
+<h1>Job {{ job.id }}</h1>
+<p><a href="/app/projects/{{ job.project_id }}">Back to project</a></p>
+<div id="job-feedback"></div>
+{% include "partials/job_status.html" %}
+
+<section>
+  <h2>Attempts</h2>
+  {% for a in attempts %}
+  <article>
+    <h3>Attempt {{ a.n }}</h3>
+    {% set p = a.proposal if a.proposal is mapping else {} %}
+    {% if p.root_cause %}<p><strong>Root cause:</strong> {{ p.root_cause }}</p>{% endif %}
+    {% if p.summary %}<p><strong>Summary:</strong> {{ p.summary }}</p>{% endif %}
+    {% if a.patch_diff %}<pre>{{ a.patch_diff }}</pre>{% endif %}
+    {% if a.error %}<p role="alert"><strong>Error:</strong> {{ a.error }}</p>{% endif %}
+  </article>
+  {% else %}
+  <p>No attempts yet.</p>
+  {% endfor %}
+</section>
+{% endblock %}

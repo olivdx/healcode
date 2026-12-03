@@ -1,7 +1,7 @@
 import pytest
 from cryptography.fernet import Fernet
 
-from healcode.secrets import SecretBox, SecretError
+from emend.secrets import SecretBox, SecretError
 
 
 def test_secretbox_roundtrip():

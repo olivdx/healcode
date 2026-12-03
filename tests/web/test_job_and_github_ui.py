@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from healcode.db.models import (
+from emend.db.models import (
     ErrorGroup,
     FixJob,
     GitHubInstallation,
@@ -10,7 +10,7 @@ from healcode.db.models import (
     JobAttempt,
     JobState,
 )
-from healcode.gitops.provider import ProviderError
+from emend.gitops.provider import ProviderError
 
 MISSING = "00000000-0000-0000-0000-000000000000"
 HX = {"HX-Request": "true"}
@@ -41,7 +41,7 @@ async def test_job_detail_shows_attempts(ctx, session_factory):
     jid, _ = await _job(
         session_factory,
         ctx.pid,
-        branch="healcode/fix-1",
+        branch="emend/fix-1",
         base_sha="abc123def",
         failure_reason="tests failed",
         pr_url="https://github.com/o/r/pull/3",
@@ -62,7 +62,7 @@ async def test_job_detail_shows_attempts(ctx, session_factory):
     assert r.status_code == 200
     for text in (
         "NEEDS_HUMAN",
-        "healcode/fix-1",
+        "emend/fix-1",
         "abc123def",
         "tests failed",
         "division by zero",
@@ -178,7 +178,7 @@ class FakeGitHub:
         self.fail = fail
         self.app_config = SimpleNamespace(
             app_id=4242,
-            slug="healcode-test",
+            slug="emend-test",
             owner_login="test-org",
             client_id="Iv1.public",
             client_secret="SUPER-CLIENT-SECRET",
@@ -206,8 +206,8 @@ async def test_github_page_admin_only_and_hides_secrets(ctx, session_factory):
     _login(ctx)
     r = await ctx.client.get("/app/github")
     assert r.status_code == 200
-    assert "healcode-test" in r.text and "test-org" in r.text and "4242" in r.text
-    assert 'href="https://github.com/apps/healcode-test/installations/new"' in r.text
+    assert "emend-test" in r.text and "test-org" in r.text and "4242" in r.text
+    assert 'href="https://github.com/apps/emend-test/installations/new"' in r.text
     assert 'hx-post="/app/github/sync"' in r.text
     assert "SUPER-CLIENT-SECRET" not in r.text and "PRIVATE KEY" not in r.text
 

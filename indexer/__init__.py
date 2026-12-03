@@ -6,7 +6,7 @@ following Deep Modules with Simple Interfaces philosophy.
 """
 
 __version__ = "1.0.0"
-__author__ = "HealCode Team"
+__author__ = "Emend Team"
 
 # Public API exports - keeping interface minimal (Deep Module principle)
 from .zoekt_client import ZoektClient

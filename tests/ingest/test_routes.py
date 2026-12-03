@@ -4,9 +4,9 @@ import httpx
 import pytest_asyncio
 from fastapi import FastAPI
 
-from healcode.db.models import Project
-from healcode.ingest.routes import router
-from healcode.ingest.service import hash_ingest_key
+from emend.db.models import Project
+from emend.ingest.routes import router
+from emend.ingest.service import hash_ingest_key
 
 KEY = "secret-key"
 BODY = {
@@ -125,7 +125,7 @@ async def test_ingest_deeply_nested_json_422(ctx):
 async def test_enqueue_failure_returns_503_and_recovers(ctx, session_factory):
     from sqlalchemy import select
 
-    from healcode.db.models import ErrorGroup, FixJob, GroupStatus, JobState
+    from emend.db.models import ErrorGroup, FixJob, GroupStatus, JobState
 
     client, pid, enqueued = ctx
     enqueued.fail = True
@@ -154,7 +154,7 @@ async def test_ingest_overlong_release_or_exception_type_is_422(ctx):
 async def test_ingest_overlong_fingerprint_is_accepted(ctx, session_factory):
     from sqlalchemy import select
 
-    from healcode.db.models import ErrorGroup
+    from emend.db.models import ErrorGroup
 
     client, pid, _ = ctx
     r = await client.post(

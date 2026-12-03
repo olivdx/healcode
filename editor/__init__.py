@@ -1,5 +1,5 @@
 """
-HealCode Editor Module
+Emend Editor Module
 
 A comprehensive file editing system with concurrent access, backup management,
 and multiple editing strategies for safe code modifications.

@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from sqlalchemy import select, update
 
-from healcode.db.models import (
+from emend.db.models import (
     ErrorEvent as ErrorEventRow,
     ErrorGroup,
     FixJob,
@@ -14,9 +14,9 @@ from healcode.db.models import (
     Project,
     ProjectMode,
 )
-from healcode.domain.error_event import ErrorEvent, Frame
-from healcode.fixer.llm import LLMTemporarilyUnavailable
-from healcode.worker.job import (
+from emend.domain.error_event import ErrorEvent, Frame
+from emend.fixer.llm import LLMTemporarilyUnavailable
+from emend.worker.job import (
     Deferred,
     InMemoryLocker,
     RedisLocker,
@@ -169,15 +169,15 @@ async def test_happy_path_opens_draft_pr(session_factory, make_deps, remote_repo
     assert job.finished_at is not None
     assert job.attempts == 1
     assert job.base_sha
-    expected_branch = f"healcode/err-{('f' * 32)[:16]}-{job_id.hex[:8]}"
+    expected_branch = f"emend/err-{('f' * 32)[:16]}-{job_id.hex[:8]}"
     assert job.branch == expected_branch
     assert expected_branch in _remote_branches(remote_repo_path)
     assert "max(len(xs), 1)" in _remote_file(remote_repo_path, expected_branch, "app.py")
     assert group.status == GroupStatus.pr_open
     pr = deps.provider.prs[0]
-    assert pr["labels"] == ["healcode:unverified"]
+    assert pr["labels"] == ["emend:unverified"]
     assert pr["head"] == expected_branch and pr["base"] == "main"
-    assert pr["title"] == "HealCode: ZeroDivisionError: division by zero"
+    assert pr["title"] == "Emend: ZeroDivisionError: division by zero"
     assert pr["installation_id"] == 42 and pr["repo_full_name"] == "acme/demo"
     for needle in (
         "division by zero in total()",
@@ -408,8 +408,8 @@ async def test_two_jobs_same_group_use_distinct_branches(
     j1, _, _ = await _load(session_factory, job1)
     j2, _, _ = await _load(session_factory, job2)
     assert j1.branch != j2.branch
-    assert j1.branch.startswith("healcode/err-ffffffffffffffff-")
-    assert j2.branch.startswith("healcode/err-ffffffffffffffff-")
+    assert j1.branch.startswith("emend/err-ffffffffffffffff-")
+    assert j2.branch.startswith("emend/err-ffffffffffffffff-")
     branches = _remote_branches(remote_repo_path)
     assert j1.branch in branches and j2.branch in branches
 
@@ -518,7 +518,7 @@ async def test_latest_event_is_used(session_factory, make_deps):
 
 
 async def test_construction_failure_releases_lock(session_factory, make_deps, monkeypatch):
-    import healcode.worker.job as job_mod
+    import emend.worker.job as job_mod
 
     job_id, group = await _seed(session_factory)
     deps = make_deps([])
@@ -581,7 +581,7 @@ async def test_cancel_right_after_state_commit_still_fails_job(session_factory, 
 async def test_cancel_with_stalled_db_does_not_hang(session_factory, make_deps, monkeypatch):
     import asyncio
 
-    import healcode.worker.job as job_mod
+    import emend.worker.job as job_mod
 
     monkeypatch.setattr(job_mod, "CANCEL_UPDATE_TIMEOUT_S", 0.2)
     job_id, _ = await _seed(session_factory)
@@ -618,12 +618,12 @@ async def test_cancel_with_stalled_db_does_not_hang(session_factory, make_deps, 
 def test_branch_from_hostile_fingerprint_is_a_valid_ref(raw_fp):
     import uuid
 
-    from healcode.domain.error_event import compute_fingerprint
-    from healcode.worker.job import branch_name
+    from emend.domain.error_event import compute_fingerprint
+    from emend.worker.job import branch_name
 
     ev = ErrorEvent(exception_type="E", fingerprint=raw_fp)
     branch = branch_name(compute_fingerprint(ev), uuid.uuid4())
-    assert branch.startswith("healcode/err-") and len(branch) <= 255
+    assert branch.startswith("emend/err-") and len(branch) <= 255
     subprocess.run(["git", "check-ref-format", "--branch", branch], check=True, capture_output=True)
 
 
@@ -631,7 +631,7 @@ def test_branch_from_hostile_fingerprint_is_a_valid_ref(raw_fp):
 def test_branch_name_sanitizes_unexpected_external_ids(external_id):
     import uuid
 
-    from healcode.worker.job import branch_name
+    from emend.worker.job import branch_name
 
     branch = branch_name(external_id, uuid.uuid4())
     subprocess.run(["git", "check-ref-format", "--branch", branch], check=True, capture_output=True)
@@ -640,10 +640,10 @@ def test_branch_name_sanitizes_unexpected_external_ids(external_id):
 def test_branch_name_keeps_hex_external_id():
     import uuid
 
-    from healcode.worker.job import branch_name
+    from emend.worker.job import branch_name
 
     jid = uuid.uuid4()
-    assert branch_name("0123456789abcdef" * 2, jid) == f"healcode/err-0123456789abcdef-{jid.hex[:8]}"
+    assert branch_name("0123456789abcdef" * 2, jid) == f"emend/err-0123456789abcdef-{jid.hex[:8]}"
 
 
 async def test_unexpected_error_logs_redacted_traceback(
@@ -659,7 +659,7 @@ async def test_unexpected_error_logs_redacted_traceback(
             raise RuntimeError(f"kaboom Authorization: Basic {AUTH_SECRET}")
 
     deps.llm = ExplodingLLM([])
-    with caplog.at_level(logging.ERROR, logger="healcode.worker.job"):
+    with caplog.at_level(logging.ERROR, logger="emend.worker.job"):
         assert await run_fix_job(job_id, deps) == JobState.FAILED
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert errors, "unexpected failure must be logged at ERROR"
@@ -673,8 +673,8 @@ async def test_unexpected_error_logs_redacted_traceback(
 
 
 def test_lock_ttl_outlives_job_timeout():
-    from healcode.worker import arq_app
-    from healcode.worker.job import LOCK_TTL_S
+    from emend.worker import arq_app
+    from emend.worker.job import LOCK_TTL_S
 
     ws = arq_app.WorkerSettings
     assert LOCK_TTL_S > ws.job_timeout
@@ -686,7 +686,7 @@ def test_lock_ttl_outlives_job_timeout():
 async def test_fail_interrupted_job_fails_active_job_and_reopens_group(
     session_factory, make_deps, state
 ):
-    from healcode.worker.job import fail_interrupted_job
+    from emend.worker.job import fail_interrupted_job
 
     job_id, _ = await _seed(session_factory, job_state=state)
     deps = make_deps([])
@@ -704,7 +704,7 @@ async def test_fail_interrupted_job_fails_active_job_and_reopens_group(
 async def test_fail_interrupted_job_leaves_queued_and_terminal_jobs(
     session_factory, make_deps, state
 ):
-    from healcode.worker.job import fail_interrupted_job
+    from emend.worker.job import fail_interrupted_job
 
     job_id, _ = await _seed(session_factory, job_state=state)
     deps = make_deps([])
@@ -715,8 +715,8 @@ async def test_fail_interrupted_job_leaves_queued_and_terminal_jobs(
 
 
 async def test_fail_interrupted_job_removes_dead_worktree(session_factory, make_deps):
-    from healcode.gitops.workspace import GitWorkspace
-    from healcode.worker.job import branch_name, fail_interrupted_job
+    from emend.gitops.workspace import GitWorkspace
+    from emend.worker.job import branch_name, fail_interrupted_job
 
     job_id, group = await _seed(session_factory, job_state=JobState.PATCHING)
     deps = make_deps([])
@@ -744,7 +744,7 @@ async def test_llm_unavailable_defers_job_without_consuming_attempt(
     job_id, group = await _seed(session_factory)
     deps = make_deps([_rate_limited(45)])
 
-    with caplog.at_level("INFO", logger="healcode.worker.job"):
+    with caplog.at_level("INFO", logger="emend.worker.job"):
         with pytest.raises(Deferred) as ei:
             await run_fix_job(job_id, deps)
 
@@ -758,7 +758,7 @@ async def test_llm_unavailable_defers_job_without_consuming_attempt(
     assert not _worktree(deps, job_id).exists()
     assert await deps.locker.acquire(f"project:{group.project_id}", 60)
     await deps.locker.release(f"project:{group.project_id}")
-    msgs = [r.getMessage() for r in caplog.records if r.name == "healcode.worker.job"]
+    msgs = [r.getMessage() for r in caplog.records if r.name == "emend.worker.job"]
     assert any("LLM temporarily unavailable, retry in 45s" in m and "rate limited" in m for m in msgs)
     assert not any("return sum(xs)" in m for m in msgs)  # the prompt is never logged
 
@@ -907,7 +907,7 @@ async def test_previous_error_skips_timeout_attempts(session_factory, make_deps)
 
 
 async def test_max_context_chars_is_passed_to_build_context(session_factory, make_deps, monkeypatch):
-    from healcode.worker import job as job_mod
+    from emend.worker import job as job_mod
 
     seen = []
     real = job_mod.build_context

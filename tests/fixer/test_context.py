@@ -1,5 +1,5 @@
-from healcode.domain.error_event import Frame
-from healcode.fixer.context import build_context
+from emend.domain.error_event import Frame
+from emend.fixer.context import build_context
 
 
 def _write(root, rel, text):

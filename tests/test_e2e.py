@@ -3,10 +3,10 @@ import subprocess
 
 import httpx
 
-from healcode.api.app import create_app
-from healcode.auth.tokens import issue_session_token
-from healcode.db.models import Role, User
-from healcode.worker.job import InMemoryLocker, WorkerDeps, run_fix_job
+from emend.api.app import create_app
+from emend.auth.tokens import issue_session_token
+from emend.db.models import Role, User
+from emend.worker.job import InMemoryLocker, WorkerDeps, run_fix_job
 
 FIX = json.dumps(
     {
@@ -84,10 +84,10 @@ async def test_ingest_to_draft_pr_end_to_end(
 
     assert job["state"] == "PR_OPENED", job
     branch = job["branch"]
-    assert branch.startswith("healcode/")
+    assert branch.startswith("emend/")
     assert "max(len(xs), 1)" in _git_show(remote_repo_path, f"{branch}:app.py")
     assert "/ 0" in _git_show(remote_repo_path, "main:app.py")
     assert len(provider.prs) == 1
     pr = provider.prs[0]
-    assert pr["labels"] == ["healcode:unverified"]
+    assert pr["labels"] == ["emend:unverified"]
     assert pr["head"] == branch and pr["base"] == "main"

@@ -1,17 +1,17 @@
-# HealCode - Intelligent Code Improvement System
+# Emend - Intelligent Code Improvement System
 
-**HealCode empowers developers by detecting bugs, suggesting improvements, and applying smart fixes automatically, all while maintaining the spirit of your code.**
+**Emend empowers developers by detecting bugs, suggesting improvements, and applying smart fixes automatically, all while maintaining the spirit of your code.**
 
 ## Overview
 
-HealCode receives runtime errors through a JSON endpoint (Sentry integration comes in a later phase), asks an LLM to propose a fix, and opens a **draft PR** for a human to review. Code is never executed.
+Emend receives runtime errors through a JSON endpoint (Sentry integration comes in a later phase), asks an LLM to propose a fix, and opens a **draft PR** for a human to review. Code is never executed.
 
 ## Key features
 
 - **Error ingestion**: a per-project JSON ingest endpoint, authenticated with an ingest key.
 - **AI-generated fixes**: the LLM returns size-limited search/replace changes; sensitive paths are blocked.
 - **Static checks**: syntax checks only; code is never executed.
-- **Git/PR**: pushes a `healcode/...` branch and opens a draft PR labeled `healcode:unverified` through the GitHub App.
+- **Git/PR**: pushes a `emend/...` branch and opens a draft PR labeled `emend:unverified` through the GitHub App.
 - **Sign-in and roles**: GitHub OAuth restricted to an org, with admin and member roles.
 
 ## Architecture
@@ -26,13 +26,13 @@ See [architecture/README.md](architecture/README.md) for the full English archit
 - **Git mirror/worktree**: a mirror clone plus a dedicated worktree for each job.
 - **LLM provider** via LangChain (configured with `LLM_MODEL`).
 
-## Running HealCode v2
+## Running Emend v2
 
-HealCode v2 receives runtime errors over HTTP, asks an LLM to propose a patch, then pushes a `healcode/*` branch and opens a **draft PR** labeled `healcode:unverified` (code is never executed; only syntax is checked).
+Emend v2 receives runtime errors over HTTP, asks an LLM to propose a patch, then pushes a `emend/*` branch and opens a **draft PR** labeled `emend:unverified` (code is never executed; only syntax is checked).
 
 1. **Fill in `.env`**: run `cp .env.example .env`, then set `JWT_SECRET`, `SECRETS_KEY` (a Fernet key; the command to generate one is in `.env.example`), `ALLOWED_GITHUB_ORG`, `ADMIN_GITHUB_LOGINS`, `PUBLIC_BASE_URL`, `LLM_MODEL` plus the provider's API key, and temporarily uncomment `SETUP_TOKEN` (at least 32 characters; an empty `SETUP_TOKEN=` line prevents the app from starting). The four `GITHUB_*` variables are not needed (optional/legacy).
 2. **Start**: `docker compose up --build` (postgres, redis, migrate, api on port 8000, worker).
-3. **Set up the GitHub App in the web UI**: open `<PUBLIC_BASE_URL>/setup`, enter `SETUP_TOKEN`, and click to create the GitHub App (GitHub shows a manifest confirmation page on the `ALLOWED_GITHUB_ORG` org). Back in HealCode, GitHub redirects to the installation page: **Install** the App on the org/repos to fix; a confirmation page appears when the install finishes. Then remove `SETUP_TOKEN` from `.env` (the `/setup` page closes itself once the App is configured). The worker **does not need a restart** after setup: it reads the App configuration from the DB when needed. If the setup cookie expires midway (after the GitHub App was created on GitHub but HealCode has not saved its configuration), delete that half-created GitHub App on GitHub and run `/setup` again.
+3. **Set up the GitHub App in the web UI**: open `<PUBLIC_BASE_URL>/setup`, enter `SETUP_TOKEN`, and click to create the GitHub App (GitHub shows a manifest confirmation page on the `ALLOWED_GITHUB_ORG` org). Back in Emend, GitHub redirects to the installation page: **Install** the App on the org/repos to fix; a confirmation page appears when the install finishes. Then remove `SETUP_TOKEN` from `.env` (the `/setup` page closes itself once the App is configured). The worker **does not need a restart** after setup: it reads the App configuration from the DB when needed. If the setup cookie expires midway (after the GitHub App was created on GitHub but Emend has not saved its configuration), delete that half-created GitHub App on GitHub and run `/setup` again.
 4. **Sign in** at `<PUBLIC_BASE_URL>/app/login` with GitHub (the account must belong to `ALLOWED_GITHUB_ORG`; logins listed in `ADMIN_GITHUB_LOGINS` are admins).
 5. **Create a project**: `/app/projects/new` > choose the installation, repo and base branch. The result page shows `ingest_url` and `ingest_key` (shown only once).
 6. **Send a test error**:
@@ -42,13 +42,13 @@ HealCode v2 receives runtime errors over HTTP, asks an LLM to propose a patch, t
      -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},
           "stacktrace":[{"filename":"app.py","lineno":2,"function":"total"}]}'
    ```
-   It returns `202` with a `job_id`; open `/app/jobs/<job_id>` until the state is `PR_OPENED` (a draft PR labeled `healcode:unverified`).
+   It returns `202` with a `job_id`; open `/app/jobs/<job_id>` until the state is `PR_OPENED` (a draft PR labeled `emend:unverified`).
 
 GitHub App permissions (set by the manifest): Contents, Pull requests, Issues *Read & write*; Metadata *Read*; Members *Read*. An **App created before the `members: read` permission existed** needs it added (GitHub > Settings > Developer settings > GitHub Apps > Permissions & events > Organization permissions > Members: Read-only), after which an org owner must accept the permission update request on the App's installation page.
 
 **LLM rate limited or overloaded**: when the provider returns 429 (rate limit/quota exhausted) or 503/529 (overloaded), or an LLM call takes longer than 120 seconds, the job is not marked as failed and does not count as an attempt: it goes back to `QUEUED` and reruns automatically after the delay the provider suggests (10-600 seconds, default 60 seconds), up to about 80 times before being cancelled with the reason `LLM unavailable: deferred too long`. The LLM library's internal retries are disabled (each call sends exactly one request), so on a free tier (for example Gemini at 5 requests/minute) a job simply waits longer instead of burning quota.
 
-Note when using the **Reopen** button on an error: HealCode does not close the previous PR/branch on GitHub, so close it manually if it is no longer needed.
+Note when using the **Reopen** button on an error: Emend does not close the previous PR/branch on GitHub, so close it manually if it is no longer needed.
 
 Configuration through the environment variables `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` is still supported as a fallback when the DB has no App yet.
 
@@ -60,9 +60,9 @@ Requirements: Python 3.11+, Poetry, Docker & Docker Compose, Git.
 
 ```bash
 git clone <repository-url>
-cd healcode
+cd emend
 poetry install
-cp .env.example .env   # fill in the config, see "Running HealCode v2"
+cp .env.example .env   # fill in the config, see "Running Emend v2"
 make test              # poetry run pytest
 make up                # docker compose up --build
 make migrate           # alembic upgrade head (runs outside docker)
@@ -71,12 +71,12 @@ make migrate           # alembic upgrade head (runs outside docker)
 ## Project structure
 
 ```
-healcode/
-├── healcode/        # HealCode v2: API, ingest, worker, gitops, fixer
+emend/
+├── emend/        # Emend v2: API, ingest, worker, gitops, fixer
 ├── migrations/      # Alembic migrations
 ├── ai/ editor/ indexer/   # shared modules / to be reused in a later phase
 ├── architecture/    # architecture docs (English): see architecture/README.md
-├── docker/          # healcode.Dockerfile
+├── docker/          # emend.Dockerfile
 ├── tests/           # test suite
 └── docker-compose.yml
 ```
@@ -98,8 +98,8 @@ This project is released under the MIT License.
 ## 🆘 Support
 
 - **Documentation**: [Full Documentation](docs/)
-- **Issues**: [GitHub Issues](https://github.com/your-org/healcode/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/your-org/healcode/discussions)
+- **Issues**: [GitHub Issues](https://github.com/your-org/emend/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/your-org/emend/discussions)
 
 ## Acknowledgments
 
@@ -109,4 +109,4 @@ This project is released under the MIT License.
 
 ---
 
-**HealCode** - Making your code crystal clear, one commit at a time! 💎✨
+**Emend** - Making your code crystal clear, one commit at a time! 💎✨

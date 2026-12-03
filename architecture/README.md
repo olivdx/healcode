@@ -1,8 +1,8 @@
-# HealCode Architecture
+# Emend Architecture
 
-HealCode turns production errors into reviewable fixes. An error report arrives over HTTP, a worker checks out the affected repository, asks an LLM for a minimal search/replace patch, checks the syntax of the result, pushes a `healcode/*` branch and opens a **draft pull request** labelled `healcode:unverified`. A human always reviews and merges; HealCode never merges, never pushes to the base branch and never executes the repository's code.
+Emend turns production errors into reviewable fixes. An error report arrives over HTTP, a worker checks out the affected repository, asks an LLM for a minimal search/replace patch, checks the syntax of the result, pushes a `emend/*` branch and opens a **draft pull request** labelled `emend:unverified`. A human always reviews and merges; Emend never merges, never pushes to the base branch and never executes the repository's code.
 
-HealCode is an **internal, single-tenant** tool: one GitHub organization, two roles (`admin`, `member`), GitHub only.
+Emend is an **internal, single-tenant** tool: one GitHub organization, two roles (`admin`, `member`), GitHub only.
 
 | Document | What it covers |
 |---|---|
@@ -23,7 +23,7 @@ flowchart LR
         ADMIN[Admins & members]
     end
 
-    subgraph HealCode
+    subgraph Emend
         API[API + admin UI<br/>FastAPI]
         Q[(Redis<br/>arq queue + locks)]
         W[Fix worker<br/>arq]

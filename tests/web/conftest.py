@@ -1,12 +1,12 @@
 import httpx
 import pytest_asyncio
 
-from healcode.api.app import create_app
-from healcode.auth.deps import SESSION_COOKIE
-from healcode.auth.tokens import issue_session_token
-from healcode.db.models import Project, Role, User
-from healcode.ingest.service import hash_ingest_key
-from healcode.web.csrf import csrf_token_for
+from emend.api.app import create_app
+from emend.auth.deps import SESSION_COOKIE
+from emend.auth.tokens import issue_session_token
+from emend.db.models import Project, Role, User
+from emend.ingest.service import hash_ingest_key
+from emend.web.csrf import csrf_token_for
 
 
 class Ctx:

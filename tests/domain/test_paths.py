@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from healcode.domain.paths import (
+from emend.domain.paths import (
     DeniedPathError,
     UnsafePathError,
     apply_path_mappings,

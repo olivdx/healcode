@@ -5,7 +5,7 @@ from alembic import context
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from healcode.db.models import Base
+from emend.db.models import Base
 
 target_metadata = Base.metadata
 
@@ -14,7 +14,7 @@ def _url() -> str:
     url = os.environ.get("DATABASE_URL")
     if url:
         return url
-    from healcode.config import get_settings
+    from emend.config import get_settings
 
     return get_settings().database_url
 

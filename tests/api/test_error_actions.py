@@ -3,9 +3,9 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from healcode.db.models import ErrorGroup, FixJob, GroupStatus, JobState, Project
-from healcode.domain.error_event import ErrorEvent
-from healcode.ingest.service import ingest_event
+from emend.db.models import ErrorGroup, FixJob, GroupStatus, JobState, Project
+from emend.domain.error_event import ErrorEvent
+from emend.ingest.service import ingest_event
 
 
 async def _set_status(ctx, status, gid=None):

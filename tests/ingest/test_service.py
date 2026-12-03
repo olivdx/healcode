@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
-from healcode.db.models import (
+from emend.db.models import (
     ErrorEvent as ErrorEventRow,
     ErrorGroup,
     FixJob,
@@ -11,9 +11,9 @@ from healcode.db.models import (
     JobState,
     Project,
 )
-from healcode.domain.error_event import ErrorEvent, compute_fingerprint
-from healcode.ingest import service
-from healcode.ingest.service import hash_ingest_key, ingest_event, new_ingest_key
+from emend.domain.error_event import ErrorEvent, compute_fingerprint
+from emend.ingest import service
+from emend.ingest.service import hash_ingest_key, ingest_event, new_ingest_key
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -164,7 +164,7 @@ async def test_concurrent_duplicate_ingest_creates_one_job(session_factory, monk
         async with session_factory() as s:
             return await ingest_event(s, project, event, rec, NOW)
 
-    caplog.set_level("INFO", logger="healcode.ingest.service")
+    caplog.set_level("INFO", logger="emend.ingest.service")
     results = await asyncio.gather(run(), run())
     assert len(reached_insert) == 2
     assert any("ingest race" in r.message for r in caplog.records)  # IntegrityError path ran

@@ -2,7 +2,7 @@ import pytest
 from cryptography.fernet import Fernet
 from pydantic import ValidationError
 
-from healcode.config import Settings
+from emend.config import Settings
 
 VALID = dict(
     secrets_key=Fernet.generate_key().decode(),

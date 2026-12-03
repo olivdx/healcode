@@ -69,9 +69,9 @@ class CacheManager:
         self.stats = CacheStats()
         
         # Cache key prefixes
-        self.context_prefix = f"healcode:context:{tenant_id}:"
-        self.metadata_prefix = f"healcode:meta:{tenant_id}:"
-        self.stats_key = f"healcode:stats:{tenant_id}"
+        self.context_prefix = f"emend:context:{tenant_id}:"
+        self.metadata_prefix = f"emend:meta:{tenant_id}:"
+        self.stats_key = f"emend:stats:{tenant_id}"
         
     async def get(self, cache_key: str) -> Optional[EnhancedContext]:
         """Get enhanced context from cache"""

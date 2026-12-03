@@ -8,7 +8,7 @@ An admin creates the GitHub App from the browser; nobody copies App IDs or priva
 sequenceDiagram
     autonumber
     actor A as Admin
-    participant H as HealCode
+    participant H as Emend
     participant G as GitHub
 
     A->>H: GET /setup, submit SETUP_TOKEN
@@ -67,8 +67,8 @@ sequenceDiagram
         W->>W: Apply edits (guarded paths, limits) + syntax check
         Note over W: Invalid output, patch or syntax error → reset worktree, retry with the error as feedback
     end
-    W->>GH: Push healcode/err-{id}-{job}
-    W->>GH: Open draft PR + label healcode:unverified
+    W->>GH: Push emend/err-{id}-{job}
+    W->>GH: Open draft PR + label emend:unverified
     W->>DB: Job PR_OPENED, group pr_open
 ```
 
@@ -121,4 +121,4 @@ Every transition is a **conditional UPDATE** (`WHERE state = <expected>`), so a 
 | Worker died hard mid-job | On arq's next try the job is marked `FAILED` "worker interrupted" and its worktree removed. |
 | Patch/proposal/syntax error | Counts as an attempt; worktree reset; error fed back to the LLM; after `max_attempts` → `NEEDS_HUMAN`. |
 
-LLM client libraries are configured with **retries disabled** (LangChain, the Google client, Anthropic and OpenAI SDKs), so one call sends exactly one request and HealCode alone decides when to retry.
+LLM client libraries are configured with **retries disabled** (LangChain, the Google client, Anthropic and OpenAI SDKs), so one call sends exactly one request and Emend alone decides when to retry.

@@ -1,10 +1,10 @@
-# HealCode Autofix v2 — Phase 0–1 Implementation Plan
+# Emend Autofix v2 — Phase 0–1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Send a stack trace (JSON) to a project's ingest endpoint → the worker automatically checks out the base branch, asks the LLM to generate a fix, checks syntax, pushes a `healcode/...` branch and opens a **draft PR** labeled `healcode:unverified` on GitHub.
+**Goal:** Send a stack trace (JSON) to a project's ingest endpoint → the worker automatically checks out the base branch, asks the LLM to generate a fix, checks syntax, pushes a `emend/...` branch and opens a **draft PR** labeled `emend:unverified` on GitHub.
 
-**Architecture:** A new `healcode/` package replaces `serve/` + `gitplugin/`. The API and Ingest run in a single FastAPI app; jobs are pushed to Redis and run by an **arq** worker (asyncio). Each job runs in its own git worktree, created from a bare mirror; the GitHub App token is passed only through `http.extraHeader` for each git command. HealCode **does not execute the repo's code**.
+**Architecture:** A new `emend/` package replaces `serve/` + `gitplugin/`. The API and Ingest run in a single FastAPI app; jobs are pushed to Redis and run by an **arq** worker (asyncio). Each job runs in its own git worktree, created from a bare mirror; the GitHub App token is passed only through `http.extraHeader` for each git command. Emend **does not execute the repo's code**.
 
 **Tech Stack:** Python 3.11+, FastAPI, SQLAlchemy 2 (async) + Alembic, Postgres (Supabase works) / SQLite (tests), Redis + arq, httpx, git CLI, LangChain `init_chat_model` (provider configured via env), tree-sitter, pytest + pytest-asyncio + respx.
 
@@ -14,12 +14,12 @@
 
 - Single-tenant: one organization; roles `admin` | `member`. Login is allowed only for members of the GitHub org `ALLOWED_GITHUB_ORG`; admins are the logins in `ADMIN_GITHUB_LOGINS` (comma-separated).
 - GitHub only. All provider operations go through the `GitProvider` protocol.
-- Never push to the base branch, never merge. Every PR is a **draft** + the label `healcode:unverified`.
+- Never push to the base branch, never merge. Every PR is a **draft** + the label `emend:unverified`.
 - Never execute the repo's code. Static syntax checks only (Python `ast`, tree-sitter for JS/TS).
 - `JWT_SECRET` is required, at least 32 characters; if it is missing the app does not start.
 - The GitHub token must never be written to disk (`.git/config`, files in the worktree, logs, DB).
 - No `print`; use `logging`. Never log tokens, secrets, ingest keys.
-- Fix branch: `healcode/err-{external_id[:16]}-{job_id.hex[:8]}`, always created from the latest `origin/{base_branch}`.
+- Fix branch: `emend/err-{external_id[:16]}-{job_id.hex[:8]}`, always created from the latest `origin/{base_branch}`.
 - Default limits per project: `max_jobs_per_day=10`, `cooldown_hours=24`, `max_attempts=3`, `max_files=10`, `max_diff_lines=200`.
 - Paths that must not be edited and must not be put into context: `.git/`, `.github/` (entire), `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `secrets.*`, `credentials.*`, lockfiles `poetry.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Pipfile.lock`, `Cargo.lock`, `go.sum`, `composer.lock`, `Gemfile.lock`.
 - Ingest payload is at most 256 KB.
@@ -38,7 +38,7 @@
 ## File Structure
 
 ```
-healcode/
+emend/
   __init__.py
   config.py              Settings (env), get_settings()
   db/
@@ -71,7 +71,7 @@ healcode/
     arq_app.py           WorkerSettings, enqueue_fix_job()
 migrations/              Alembic (env.py + 0001_initial.py)
 alembic.ini
-tests/                   structure parallel to healcode/
+tests/                   structure parallel to emend/
   conftest.py            fixtures: settings, sqlite session, bare git repo, fakes
 ```
 
@@ -108,8 +108,8 @@ def test_no_google_api_keys_in_tracked_files():
 ### Task 1: Scaffolding + configuration
 
 **Files:**
-- Modify: `pyproject.toml` — add `{ include = "healcode" }` to `packages`; deps: `sqlalchemy = {extras=["asyncio"], version="^2.0"}`, `asyncpg`, `alembic`, `arq`, `pydantic-settings`, `pyjwt = {extras=["crypto"], version="^2.8"}`; dev: `aiosqlite`, `respx`. Add `[tool.pytest.ini_options] asyncio_mode = "auto"`, `testpaths = ["tests"]`.
-- Create: `healcode/__init__.py`, `healcode/config.py`, `tests/conftest.py`, `tests/test_config.py`
+- Modify: `pyproject.toml` — add `{ include = "emend" }` to `packages`; deps: `sqlalchemy = {extras=["asyncio"], version="^2.0"}`, `asyncpg`, `alembic`, `arq`, `pydantic-settings`, `pyjwt = {extras=["crypto"], version="^2.8"}`; dev: `aiosqlite`, `respx`. Add `[tool.pytest.ini_options] asyncio_mode = "auto"`, `testpaths = ["tests"]`.
+- Create: `emend/__init__.py`, `emend/config.py`, `tests/conftest.py`, `tests/test_config.py`
 
 **Interfaces:**
 - Produces: `class Settings(BaseSettings)` with fields: `jwt_secret: str`, `database_url: str`, `redis_url: str = "redis://localhost:6379"`, `github_app_id: int`, `github_app_private_key: str` (PEM), `github_oauth_client_id: str`, `github_oauth_client_secret: str`, `allowed_github_org: str`, `admin_github_logins: list[str]` (parsed from CSV), `llm_model: str` (in the form `provider:model`, passed to `init_chat_model`), `workspace_root: Path = Path("var/workspaces")`, `public_base_url: str`. `get_settings() -> Settings` (cached with `lru_cache`).
@@ -120,16 +120,16 @@ def test_no_google_api_keys_in_tracked_files():
   - `test_settings_rejects_short_jwt_secret` (31 characters) → `ValidationError`
   - `test_settings_parses_admin_logins_csv`: `ADMIN_GITHUB_LOGINS="alice, bob"` → `["alice", "bob"]`
 - [ ] **Step 2:** `poetry install && pytest tests/test_config.py -v` → FAIL (module does not exist yet).
-- [ ] **Step 3:** Implement `healcode/config.py` (validator `min_length=32` for `jwt_secret`).
+- [ ] **Step 3:** Implement `emend/config.py` (validator `min_length=32` for `jwt_secret`).
 - [ ] **Step 4:** `pytest tests/test_config.py -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add package scaffolding and settings`
+- [ ] **Step 5: Commit** `feat(emend): add package scaffolding and settings`
 
 ---
 
 ### Task 2: Database models + migration
 
 **Files:**
-- Create: `healcode/db/models.py`, `healcode/db/session.py`, `alembic.ini`, `migrations/env.py`, `migrations/versions/0001_initial.py`, `tests/db/test_models.py`
+- Create: `emend/db/models.py`, `emend/db/session.py`, `alembic.ini`, `migrations/env.py`, `migrations/versions/0001_initial.py`, `tests/db/test_models.py`
 
 **Interfaces:**
 - Produces enums (str Enum):
@@ -155,14 +155,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/db -v` → FAIL.
 - [ ] **Step 3:** Implement the models and session; create the `0001_initial` migration with `alembic revision --autogenerate` against a local Postgres, then review it by hand.
 - [ ] **Step 4:** `pytest tests/db -v` → PASS; `alembic upgrade head` on an empty Postgres runs without errors.
-- [ ] **Step 5: Commit** `feat(healcode): add database models and initial migration`
+- [ ] **Step 5: Commit** `feat(emend): add database models and initial migration`
 
 ---
 
 ### Task 3: ErrorEvent, fingerprint and path utilities
 
 **Files:**
-- Create: `healcode/domain/error_event.py`, `healcode/domain/paths.py`, `tests/domain/test_error_event.py`, `tests/domain/test_paths.py`
+- Create: `emend/domain/error_event.py`, `emend/domain/paths.py`, `tests/domain/test_error_event.py`, `tests/domain/test_paths.py`
 
 **Interfaces:**
 - Produces:
@@ -184,14 +184,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/domain -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pytest tests/domain -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add error event model, fingerprinting and path guards`
+- [ ] **Step 5: Commit** `feat(emend): add error event model, fingerprinting and path guards`
 
 ---
 
 ### Task 4: Ingest service + generic endpoint
 
 **Files:**
-- Create: `healcode/ingest/service.py`, `healcode/ingest/routes.py`, `tests/ingest/test_service.py`, `tests/ingest/test_routes.py`
+- Create: `emend/ingest/service.py`, `emend/ingest/routes.py`, `tests/ingest/test_service.py`, `tests/ingest/test_routes.py`
 
 **Interfaces:**
 - Consumes: models (Task 2), `ErrorEvent`, `compute_fingerprint` (Task 3).
@@ -228,14 +228,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/ingest -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pytest tests/ingest -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add generic error ingest with dedup, cooldown and budget`
+- [ ] **Step 5: Commit** `feat(emend): add generic error ingest with dedup, cooldown and budget`
 
 ---
 
 ### Task 5: GitHub OAuth login + authorization
 
 **Files:**
-- Create: `healcode/auth/tokens.py`, `healcode/auth/github_oauth.py`, `healcode/auth/deps.py`, `tests/auth/test_auth.py`
+- Create: `emend/auth/tokens.py`, `emend/auth/github_oauth.py`, `emend/auth/deps.py`, `tests/auth/test_auth.py`
 
 **Interfaces:**
 - Produces:
@@ -258,14 +258,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/auth -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pytest tests/auth -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add GitHub OAuth login and role checks`
+- [ ] **Step 5: Commit** `feat(emend): add GitHub OAuth login and role checks`
 
 ---
 
 ### Task 6: Projects + jobs API, `create_app`
 
 **Files:**
-- Create: `healcode/api/app.py`, `healcode/api/projects.py`, `healcode/api/jobs.py`, `tests/api/test_projects.py`, `tests/api/test_jobs.py`
+- Create: `emend/api/app.py`, `emend/api/projects.py`, `emend/api/jobs.py`, `tests/api/test_projects.py`, `tests/api/test_jobs.py`
 
 **Interfaces:**
 - Consumes: `current_user`, `require_admin` (Task 5); `new_ingest_key`, `hash_ingest_key`, the ingest router (Task 4).
@@ -300,14 +300,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/api -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pytest tests/api -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add projects and jobs API`
+- [ ] **Step 5: Commit** `feat(emend): add projects and jobs API`
 
 ---
 
 ### Task 7: GitWorkspace (mirror + worktree via git CLI)
 
 **Files:**
-- Create: `healcode/gitops/workspace.py`, `tests/gitops/test_workspace.py`
+- Create: `emend/gitops/workspace.py`, `tests/gitops/test_workspace.py`
 - Modify: `tests/conftest.py`: add the fixture `remote_repo(tmp_path)` that creates a bare repo with a `main` branch containing `app.py` (a buggy function) and `web/index.ts`, and returns a `file://` URL.
 
 **Interfaces:**
@@ -319,7 +319,7 @@ def test_no_google_api_keys_in_tracked_files():
     - `add_worktree(job_id: UUID, base_branch: str, branch: str) -> tuple[Path, str]`: creates the worktree at `root/"worktrees"/job_id.hex`; returns `(path, base_sha)`. Raises `BaseBranchNotFound` if `origin/{base_branch}` does not exist.
     - `reset(worktree: Path) -> None`: `git checkout -- . && git clean -fd`.
     - `diff(worktree: Path) -> str`
-    - `commit_all(worktree: Path, message: str) -> str`: author `healcode[bot] <healcode-bot@users.noreply.github.com>`; returns the sha.
+    - `commit_all(worktree: Path, message: str) -> str`: author `emend[bot] <emend-bot@users.noreply.github.com>`; returns the sha.
     - `push(worktree: Path, branch: str) -> None`
     - `remove_worktree(job_id: UUID) -> None`: `git worktree remove --force`, then `prune`; idempotent.
   - Every git command runs via `subprocess.run([...], check=True, capture_output=True, timeout=120)`. When raising `GitError`, the error message must be scrubbed of the auth header.
@@ -334,14 +334,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/gitops/test_workspace.py -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pytest tests/gitops/test_workspace.py -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add git mirror/worktree workspace`
+- [ ] **Step 5: Commit** `feat(emend): add git mirror/worktree workspace`
 
 ---
 
 ### Task 8: GitProvider + GitHubAppProvider
 
 **Files:**
-- Create: `healcode/gitops/provider.py`, `tests/gitops/test_provider.py`
+- Create: `emend/gitops/provider.py`, `tests/gitops/test_provider.py`
 
 **Interfaces:**
 - Produces:
@@ -359,19 +359,19 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 1: Write failing tests** (mock with `respx`, using an RSA key generated in the test)
   - `test_installation_token_requested_with_valid_app_jwt` (decode the JWT with the public key, check `iss`)
   - `test_installation_token_cached`
-  - `test_open_pull_request_is_draft_and_labeled` (check the body has `draft: true` and there is a call attaching the label `healcode:unverified`)
+  - `test_open_pull_request_is_draft_and_labeled` (check the body has `draft: true` and there is a call attaching the label `emend:unverified`)
   - `test_github_error_raises_provider_error_without_token_in_message`
 - [ ] **Step 2:** `pytest tests/gitops/test_provider.py -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pytest tests/gitops/test_provider.py -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add GitHub App provider`
+- [ ] **Step 5: Commit** `feat(emend): add GitHub App provider`
 
 ---
 
 ### Task 9: Applying patches + syntax check
 
 **Files:**
-- Create: `healcode/fixer/patch.py`, `healcode/fixer/syntax.py`, `tests/fixer/test_patch.py`, `tests/fixer/test_syntax.py`
+- Create: `emend/fixer/patch.py`, `emend/fixer/syntax.py`, `tests/fixer/test_patch.py`, `tests/fixer/test_syntax.py`
 
 **Interfaces:**
 - Consumes: `safe_join`, `is_denied` (Task 3).
@@ -405,14 +405,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/fixer/test_patch.py tests/fixer/test_syntax.py -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Re-run → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add search/replace patching and static syntax check`
+- [ ] **Step 5: Commit** `feat(emend): add search/replace patching and static syntax check`
 
 ---
 
 ### Task 10: Context + LLM proposal
 
 **Files:**
-- Create: `healcode/fixer/context.py`, `healcode/fixer/llm.py`, `tests/fixer/test_context.py`, `tests/fixer/test_llm.py`
+- Create: `emend/fixer/context.py`, `emend/fixer/llm.py`, `tests/fixer/test_context.py`, `tests/fixer/test_llm.py`
 
 **Interfaces:**
 - Consumes: `Frame`, `ErrorEvent` (Task 3); `Edit` (Task 9); `safe_join`, `is_denied`.
@@ -442,14 +442,14 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/fixer/test_context.py tests/fixer/test_llm.py -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Re-run → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add fix context builder and LLM proposal parsing`
+- [ ] **Step 5: Commit** `feat(emend): add fix context builder and LLM proposal parsing`
 
 ---
 
 ### Task 11: Worker `run_fix_job`
 
 **Files:**
-- Create: `healcode/worker/job.py`, `tests/worker/test_job.py`
+- Create: `emend/worker/job.py`, `tests/worker/test_job.py`
 
 **Interfaces:**
 - Consumes: everything from Task 2–10.
@@ -468,14 +468,14 @@ def test_no_google_api_keys_in_tracked_files():
        - On error (`ProposalError`, `PatchError` or a syntax error), `reset` the worktree and use that error as `previous_error` for the next attempt.
        - When attempts run out, `NEEDS_HUMAN`, nothing pushed.
     6. Move to `PUSHING`:
-       - `commit_all` with the message `fix: {title[:60]} (healcode)` then `push`.
-       - Mode `pr`: open a PR (head = branch, base = base_branch, title `HealCode: {title[:80]}`, body containing root cause, summary, number of attempts, the line "⚠️ Not verified by running the code", labels `["healcode:unverified"]`), store `pr_url`, job `PR_OPENED`, group `pr_open`.
+       - `commit_all` with the message `fix: {title[:60]} (emend)` then `push`.
+       - Mode `pr`: open a PR (head = branch, base = base_branch, title `Emend: {title[:80]}`, body containing root cause, summary, number of attempts, the line "⚠️ Not verified by running the code", labels `["emend:unverified"]`), store `pr_url`, job `PR_OPENED`, group `pr_open`.
        - Mode `branch_only`: job `BRANCH_PUSHED`, group `branch_pushed`.
     7. Any other exception: job `FAILED`, `failure_reason` is the secret-scrubbed message (`BaseBranchNotFound` → `"base branch '{x}' not found"`).
     8. When ending in `FAILED` or `NEEDS_HUMAN`: the group goes back to `open`. Always set `finished_at`.
     9. `finally`: `remove_worktree`, release the lock.
 - [ ] **Step 1: Write failing tests** (using `remote_repo`, `FakeGitProvider`, `FakeLLM`, `InMemoryLocker`, SQLite)
-  - `test_happy_path_opens_draft_pr` (state `PR_OPENED`; the remote has the branch `healcode/err-…`; `provider.prs[0]` has labels `["healcode:unverified"]`; group `pr_open`; the worktree has been removed)
+  - `test_happy_path_opens_draft_pr` (state `PR_OPENED`; the remote has the branch `emend/err-…`; `provider.prs[0]` has labels `["emend:unverified"]`; group `pr_open`; the worktree has been removed)
   - `test_branch_only_mode_pushes_without_pr`
   - `test_no_in_app_frames_needs_human`
   - `test_retries_after_bad_patch_then_succeeds` (FakeLLM returns a non-matching search, then valid JSON; 2 `JobAttempt`; `attempts == 2`)
@@ -489,15 +489,15 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 2:** `pytest tests/worker -v` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `pytest tests/worker -v` → PASS.
-- [ ] **Step 5: Commit** `feat(healcode): add fix job worker pipeline`
+- [ ] **Step 5: Commit** `feat(emend): add fix job worker pipeline`
 
 ---
 
 ### Task 12: arq + e2e + local run
 
 **Files:**
-- Create: `healcode/worker/arq_app.py`, `tests/test_e2e.py`, `docker/healcode.Dockerfile`
-- Modify: `docker-compose.yml` (rewrite: `postgres:16`, `redis:7`, `api` running `uvicorn healcode.api.app:create_app --factory`, `worker` running `arq healcode.worker.arq_app.WorkerSettings`, with `alembic upgrade head` before running the api), `.env.example` (the `Settings` variables), `README.md` (the "Run HealCode v2" section).
+- Create: `emend/worker/arq_app.py`, `tests/test_e2e.py`, `docker/emend.Dockerfile`
+- Modify: `docker-compose.yml` (rewrite: `postgres:16`, `redis:7`, `api` running `uvicorn emend.api.app:create_app --factory`, `worker` running `arq emend.worker.arq_app.WorkerSettings`, with `alembic upgrade head` before running the api), `.env.example` (the `Settings` variables), `README.md` (the "Run Emend v2" section).
 
 **Interfaces:**
 - Produces:
@@ -517,8 +517,8 @@ def test_no_google_api_keys_in_tracked_files():
 - [ ] **Step 4:** `pytest -v` (everything) → PASS. `docker compose config` is valid.
 - [ ] **Step 5 (manual, with a real GitHub App):**
   - `docker compose up`, log in, create a project pointing at a test repo.
-  - Send a real stack trace with `curl`, then confirm a draft PR appears with the label `healcode:unverified`.
-- [ ] **Step 6: Commit** `feat(healcode): wire arq worker, compose and end-to-end test`
+  - Send a real stack trace with `curl`, then confirm a draft PR appears with the label `emend:unverified`.
+- [ ] **Step 6: Commit** `feat(emend): wire arq worker, compose and end-to-end test`
 
 ---
 
@@ -531,8 +531,8 @@ def test_no_google_api_keys_in_tracked_files():
 
 - [ ] **Step 1:** `rg -n "from serve|import serve|gitplugin" --glob '!serve/**' --glob '!gitplugin/**'` → no references remain (except the docs in `architecture/`).
 - [ ] **Step 2:** Delete the files as listed under Files.
-- [ ] **Step 3:** `poetry lock --no-update && poetry install && pytest -v` → PASS; `python -c "import healcode.api.app"` runs without errors.
-- [ ] **Step 4: Commit** `chore: remove legacy serve and gitplugin services replaced by healcode`
+- [ ] **Step 3:** `poetry lock --no-update && poetry install && pytest -v` → PASS; `python -c "import emend.api.app"` runs without errors.
+- [ ] **Step 4: Commit** `chore: remove legacy serve and gitplugin services replaced by emend`
 
 ---
 

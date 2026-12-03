@@ -2,7 +2,7 @@ import uuid
 
 from sqlalchemy import select
 
-from healcode.db.models import Project
+from emend.db.models import Project
 
 NEW = {
     "name": "n",

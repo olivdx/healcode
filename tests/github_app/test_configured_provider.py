@@ -4,10 +4,10 @@ import respx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from healcode.github_app.config import AppConfig, save_app_config
-from healcode.github_app.provider import ConfiguredGitHubProvider
-from healcode.gitops.provider import GitHubAppProvider, ProviderError
-from healcode.secrets import SecretBox
+from emend.github_app.config import AppConfig, save_app_config
+from emend.github_app.provider import ConfiguredGitHubProvider
+from emend.gitops.provider import GitHubAppProvider, ProviderError
+from emend.secrets import SecretBox
 
 API = "https://api.github.com"
 
@@ -175,7 +175,7 @@ async def test_configured_provider_caches_and_invalidate_reloads(session_factory
 async def test_invalidate_during_resolve_does_not_cache_stale(session_factory, settings, pem):
     import asyncio
 
-    import healcode.github_app.provider as mod
+    import emend.github_app.provider as mod
 
     box = SecretBox(settings.secrets_key)
     async with session_factory() as s:
@@ -215,7 +215,7 @@ def _resp(link):
 
 
 def test_next_link_variants():
-    from healcode.gitops.provider import _next_link
+    from emend.gitops.provider import _next_link
 
     good = f"{API}/x?page=2"
     assert _next_link(_resp(f'<{API}/x?page=1>; rel="prev", <{good}>; rel="next", <{API}/z>; rel="last"')) == good

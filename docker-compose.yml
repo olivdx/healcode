@@ -1,13 +1,13 @@
-# HealCode v2: API + arq worker + Postgres + Redis.
+# Emend v2: API + arq worker + Postgres + Redis.
 # Config comes from .env (copy .env.example). Inside compose, DATABASE_URL and
 # REDIS_URL below override the .env values so they point at the compose services.
-x-healcode: &healcode
+x-emend: &emend
   build:
     context: .
-    dockerfile: docker/healcode.Dockerfile
+    dockerfile: docker/emend.Dockerfile
   env_file: .env
   environment:
-    DATABASE_URL: postgresql+asyncpg://healcode:${POSTGRES_PASSWORD:-healcode}@postgres:5432/healcode
+    DATABASE_URL: postgresql+asyncpg://emend:${POSTGRES_PASSWORD:-emend}@postgres:5432/emend
     REDIS_URL: redis://redis:6379
     WORKSPACE_ROOT: /app/var/workspaces
 
@@ -15,13 +15,13 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: healcode
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-healcode}
-      POSTGRES_DB: healcode
+      POSTGRES_USER: emend
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-emend}
+      POSTGRES_DB: emend
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U healcode -d healcode"]
+      test: ["CMD-SHELL", "pg_isready -U emend -d emend"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -37,7 +37,7 @@ services:
     restart: unless-stopped
 
   migrate:
-    <<: *healcode
+    <<: *emend
     command: ["alembic", "upgrade", "head"]
     depends_on:
       postgres:
@@ -45,8 +45,8 @@ services:
     restart: "no"
 
   api:
-    <<: *healcode
-    command: ["uvicorn", "healcode.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    <<: *emend
+    command: ["uvicorn", "emend.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "8000:8000"
     depends_on:
@@ -57,8 +57,8 @@ services:
     restart: unless-stopped
 
   worker:
-    <<: *healcode
-    command: ["arq", "healcode.worker.arq_app.WorkerSettings"]
+    <<: *emend
+    command: ["arq", "emend.worker.arq_app.WorkerSettings"]
     # Give in-flight jobs time to mark themselves failed and clean up on `docker stop`.
     stop_grace_period: 60s
     volumes:

@@ -1,13 +1,13 @@
 [tool.poetry]
-name = "healcode"
+name = "emend"
 version = "1.0.0"
-description = "HealCode - Automated Code Improvement System"
-authors = ["HealCode Team <team@healcode.com>"]
+description = "Emend - Automated Code Improvement System"
+authors = ["Emend Team <team@emend.com>"]
 readme = "README.md"
 packages = [
     { include = "ai" },
     {include = "editor"},
-    { include = "healcode" }
+    { include = "emend" }
 ]
 
 [tool.poetry.dependencies]
@@ -57,7 +57,7 @@ requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.poetry.scripts]
-healcode-editor = "editor.example_usage:main"
+emend-editor = "editor.example_usage:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

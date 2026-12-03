@@ -17,7 +17,7 @@ All configuration comes from environment variables (`.env` under docker compose;
 | `SETUP_TOKEN` | setup only | Enables `/setup` (≥ 32 chars). Remove after setup; an empty value fails startup. |
 | `GITHUB_APP_*`, `GITHUB_OAUTH_*` | no | Legacy fallback when no App is stored in the database. |
 | `WORKSPACE_ROOT` | no | Where mirrors and worktrees live (default `var/workspaces`). |
-| `LOG_LEVEL` | no | Logging level for `healcode.*` (default `INFO`). |
+| `LOG_LEVEL` | no | Logging level for `emend.*` (default `INFO`). |
 
 ## LLM providers
 
@@ -55,7 +55,7 @@ Useful commands: `make test` (pytest), `docker compose logs -f worker`, `docker 
 ## Testing
 
 - The pytest suite covers unit logic, real `git` against local bare repositories, GitHub and LLM providers mocked with respx / fakes, and an end-to-end path from setup to draft PR.
-- Symlink, file-mode and Redis integration tests run on Linux (and with `HEALCODE_TEST_REDIS_URL`); they are skipped on Windows hosts.
+- Symlink, file-mode and Redis integration tests run on Linux (and with `EMEND_TEST_REDIS_URL`); they are skipped on Windows hosts.
 - Migrations are verified against SQLite in tests; run them against Postgres before releases.
 
 ## Roadmap

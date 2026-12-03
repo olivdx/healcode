@@ -3,7 +3,7 @@ import hashlib
 import pytest
 from pydantic import ValidationError
 
-from healcode.domain.error_event import ErrorEvent, Frame, compute_fingerprint
+from emend.domain.error_event import ErrorEvent, Frame, compute_fingerprint
 
 
 def _event(**kw) -> ErrorEvent:

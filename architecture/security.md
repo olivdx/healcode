@@ -2,7 +2,7 @@
 
 ## Threat model
 
-HealCode reads error reports and code it does not control, sends them to an external LLM, and writes to GitHub with an App that can push branches. The main risks are: someone impersonating a user or the setup admin, a forged or abusive error report, prompt injection through error text or repository content steering the LLM into a harmful patch, and leakage of GitHub or LLM credentials.
+Emend reads error reports and code it does not control, sends them to an external LLM, and writes to GitHub with an App that can push branches. The main risks are: someone impersonating a user or the setup admin, a forged or abusive error report, prompt injection through error text or repository content steering the LLM into a harmful patch, and leakage of GitHub or LLM credentials.
 
 ## Identity and access
 
@@ -41,15 +41,15 @@ Git never sees a token on disk or in `argv`: the `Authorization` header is passe
 
 | Control | Detail |
 |---|---|
-| No code execution | The repository is never built, run or tested by HealCode; only parsed (`ast`, tree-sitter). |
+| No code execution | The repository is never built, run or tested by Emend; only parsed (`ast`, tree-sitter). |
 | Path guard | Paths are resolved inside the worktree (no `..`, absolute, drive or UNC paths, NUL bytes, symlink escapes) and checked case-insensitively against a deny list: `.git/`, all of `.github/`, `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `secrets.*`, `credentials.*`, and lockfiles (`poetry.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Pipfile.lock`, `Cargo.lock`, `go.sum`, `composer.lock`, `Gemfile.lock`). |
 | Patch limits | Each `search` must match exactly once; at most `max_files` files and `max_diff_lines` changed lines; all edits validated before any write; atomic writes keep file modes and line endings. |
-| Push guard | Only branches named `healcode/*` that pass `git check-ref-format` can be pushed; never force; base branch untouched. |
-| Review gate | Pull requests are always drafts labelled `healcode:unverified` with a "not verified by running code" notice. |
+| Push guard | Only branches named `emend/*` that pass `git check-ref-format` can be pushed; never force; base branch untouched. |
+| Review gate | Pull requests are always drafts labelled `emend:unverified` with a "not verified by running code" notice. |
 
 ## Known gaps
 
-- Pull request CI runs on `healcode/*` branches; repositories should not expose deployment secrets to those workflows until verification lands.
+- Pull request CI runs on `emend/*` branches; repositories should not expose deployment secrets to those workflows until verification lands.
 - Free LLM tiers may use prompts for training; use paid tiers for proprietary code.
 - No rate limit on `/setup/token` (a 32+ character random token makes brute force impractical).
 - Logout clears the cookie but does not revoke the JWT before it expires.

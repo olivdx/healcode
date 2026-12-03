@@ -9,7 +9,7 @@ import respx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from healcode.gitops.provider import GitHubAppProvider, ProviderError
+from emend.gitops.provider import GitHubAppProvider, ProviderError
 
 TOKEN_URL = "https://api.github.com/app/installations/42/access_tokens"
 T0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -113,13 +113,13 @@ async def test_open_pull_request_is_draft_and_labeled(keypair):
     http, p = _make(keypair)
     async with http:
         url = await p.open_pull_request(
-            42, "acme/app", "healcode/x", "main", "T", "B", ["healcode:unverified"]
+            42, "acme/app", "emend/x", "main", "T", "B", ["emend:unverified"]
         )
     assert url == "https://github.com/acme/app/pull/5"
     body = json.loads(pr.calls.last.request.content)
-    assert body == {"title": "T", "body": "B", "head": "healcode/x", "base": "main", "draft": True}
+    assert body == {"title": "T", "body": "B", "head": "emend/x", "base": "main", "draft": True}
     assert pr.calls.last.request.headers["authorization"] == "Bearer tok-xyz"
-    assert json.loads(lab.calls.last.request.content) == {"labels": ["healcode:unverified"]}
+    assert json.loads(lab.calls.last.request.content) == {"labels": ["emend:unverified"]}
 
 
 @respx.mock

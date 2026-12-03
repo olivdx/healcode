@@ -12,13 +12,13 @@ import respx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from healcode.api.app import create_app
-from healcode.auth.deps import SESSION_COOKIE
-from healcode.auth.tokens import issue_session_token
-from healcode.db.models import Role, User
-from healcode.github_app.provider import ConfiguredGitHubProvider
-from healcode.web.csrf import csrf_token_for
-from healcode.worker.job import InMemoryLocker, WorkerDeps, run_fix_job
+from emend.api.app import create_app
+from emend.auth.deps import SESSION_COOKIE
+from emend.auth.tokens import issue_session_token
+from emend.db.models import Role, User
+from emend.github_app.provider import ConfiguredGitHubProvider
+from emend.web.csrf import csrf_token_for
+from emend.worker.job import InMemoryLocker, WorkerDeps, run_fix_job
 
 FIX = json.dumps(
     {
@@ -93,7 +93,7 @@ async def test_setup_to_pr_via_ui(
                 201,
                 json={
                     "id": 777,
-                    "slug": "healcode-test-org",
+                    "slug": "emend-test-org",
                     "owner": {"login": "test-org"},
                     "client_id": "Iv1.abc",
                     "client_secret": "CLIENT-SECRET-VALUE",
@@ -134,7 +134,7 @@ async def test_setup_to_pr_via_ui(
                 r = await client.get("/setup/github/callback", params={"code": "abc", "state": state})
                 assert r.status_code == 303
                 assert r.headers["location"] == (
-                    "https://github.com/apps/healcode-test-org/installations/new"
+                    "https://github.com/apps/emend-test-org/installations/new"
                 )
                 r = await client.get("/github/installed", params={"installation_id": INSTALLATION_ID})
                 assert r.status_code == 200
@@ -187,10 +187,10 @@ async def test_setup_to_pr_via_ui(
 
     finally:
         await worker_http.aclose()
-    branch = re.search(r"healcode/[A-Za-z0-9._/-]+", r.text).group(0)
+    branch = re.search(r"emend/[A-Za-z0-9._/-]+", r.text).group(0)
     assert "max(len(xs), 1)" in _git_show(remote_repo_path, f"{branch}:app.py")
     assert "/ 0" in _git_show(remote_repo_path, "main:app.py")
     assert pulls.call_count == 1 and labels.call_count == 1
     body = json.loads(pulls.calls[0].request.content)
     assert body["draft"] is True and body["head"] == branch and body["base"] == "main"
-    assert json.loads(labels.calls[0].request.content) == {"labels": ["healcode:unverified"]}
+    assert json.loads(labels.calls[0].request.content) == {"labels": ["emend:unverified"]}

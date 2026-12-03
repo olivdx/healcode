@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from healcode.fixer.patch import Edit, PatchError, apply_edits
+from emend.fixer.patch import Edit, PatchError, apply_edits
 
 
 def _w(root, rel, text):

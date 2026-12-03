@@ -12,8 +12,8 @@ import pytest
 
 pytest.importorskip("langchain_google_genai")
 
-from healcode.fixer import llm as llm_mod  # noqa: E402
-from healcode.fixer.llm import LangChainLLM, LLMTemporarilyUnavailable  # noqa: E402
+from emend.fixer import llm as llm_mod  # noqa: E402
+from emend.fixer.llm import LangChainLLM, LLMTemporarilyUnavailable  # noqa: E402
 
 _SERVICE = "google.ai.generativelanguage.v1beta.GenerativeService"
 
@@ -86,7 +86,7 @@ async def test_google_genai_429_is_one_request_with_retry_after(fake_gemini):
 
 
 async def test_google_genai_default_construction_does_retry(fake_gemini):
-    """Control: without HealCode's settings the same 503 is retried (the test bites)."""
+    """Control: without Emend's settings the same 503 is retried (the test bites)."""
     from langchain.chat_models import init_chat_model
 
     chat = init_chat_model("google_genai:gemini-2.5-flash")

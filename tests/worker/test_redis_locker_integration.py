@@ -3,10 +3,10 @@ import uuid
 
 import pytest
 
-from healcode.worker.job import RedisLocker
+from emend.worker.job import RedisLocker
 
-URL = os.environ.get("HEALCODE_TEST_REDIS_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="HEALCODE_TEST_REDIS_URL not set")
+URL = os.environ.get("EMEND_TEST_REDIS_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="EMEND_TEST_REDIS_URL not set")
 
 
 @pytest.fixture
@@ -21,7 +21,7 @@ async def redis():
 
 
 async def test_acquire_release_and_refuse_reacquire(redis):
-    key = f"healcode-test:{uuid.uuid4()}"
+    key = f"emend-test:{uuid.uuid4()}"
     a, b = RedisLocker(redis), RedisLocker(redis)
     assert await a.acquire(key, 30) is True
     assert await b.acquire(key, 30) is False  # held by another instance
@@ -33,7 +33,7 @@ async def test_acquire_release_and_refuse_reacquire(redis):
 
 
 async def test_release_is_compare_and_delete(redis):
-    key = f"healcode-test:{uuid.uuid4()}"
+    key = f"emend-test:{uuid.uuid4()}"
     a = RedisLocker(redis)
     assert await a.acquire(key, 30) is True
     await redis.set(key, "someone-else")  # lock expired and was re-taken

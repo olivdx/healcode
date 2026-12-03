@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
+  <title>{% block title %}Emend{% endblock %}</title>
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body{% if csrf_token %} hx-headers="{{ {'X-CSRF-Token': csrf_token} | tojson | forceescape }}"{% endif %}>
+  <header class="container">
+    <nav>
+      <ul><li><strong>Emend</strong></li></ul>
+      {% if user %}
+      <ul>
+        <li><a href="/app">Project</a></li>
+        {% if user.role.value == "admin" %}<li><a href="/app/github">GitHub</a></li>{% endif %}
+        <li>
+          <form method="post" action="/app/logout">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="link">Sign out ({{ user.login }})</button>
+          </form>
+        </li>
+      </ul>
+      {% endif %}
+    </nav>
+  </header>
+  <main class="container">
+    <div id="flash" aria-live="polite"></div>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

@@ -3,9 +3,9 @@ import json
 
 import pytest
 
-from healcode.domain.error_event import ErrorEvent, Frame
-from healcode.fixer import llm as llm_mod
-from healcode.fixer.llm import FixProposal, LangChainLLM, ProposalError, build_prompt, parse_proposal
+from emend.domain.error_event import ErrorEvent, Frame
+from emend.fixer import llm as llm_mod
+from emend.fixer.llm import FixProposal, LangChainLLM, ProposalError, build_prompt, parse_proposal
 
 GOOD = {"root_cause": "div by zero", "summary": "guard", "edits": [{"path": "a.py", "search": "a", "replace": "b"}]}
 
@@ -88,7 +88,7 @@ async def test_langchain_llm_list_content(monkeypatch):
 
 async def test_langchain_llm_timeout_is_temporarily_unavailable(monkeypatch):
     # Our own wait_for timeout is transient: the worker defers the job.
-    from healcode.fixer.llm import LLMTemporarilyUnavailable
+    from emend.fixer.llm import LLMTemporarilyUnavailable
 
     _patch(monkeypatch, _FakeChat("x", delay=1))
     with pytest.raises(LLMTemporarilyUnavailable) as ei:
@@ -121,6 +121,6 @@ def test_prompt_truncates_untrusted_fields():
 
 def test_llm_module_does_not_import_langchain_eagerly():
     import subprocess, sys
-    r = subprocess.run([sys.executable, "-c", "import sys, healcode.fixer.llm; print('langchain' in sys.modules)"],
+    r = subprocess.run([sys.executable, "-c", "import sys, emend.fixer.llm; print('langchain' in sys.modules)"],
                        capture_output=True, text=True)
     assert r.stdout.strip() == "False"

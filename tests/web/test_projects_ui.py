@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from healcode.db.models import ErrorGroup, FixJob, GitHubInstallation, GroupStatus, JobState, Project
-from healcode.gitops.provider import ProviderError
+from emend.db.models import ErrorGroup, FixJob, GitHubInstallation, GroupStatus, JobState, Project
+from emend.gitops.provider import ProviderError
 
 
 class FakeGitHub:
@@ -12,7 +12,7 @@ class FakeGitHub:
         self.branches = branches if branches is not None else ["dev", "main"]
         self.fail = fail
         self.app_config = SimpleNamespace(
-            slug="healcode-test", owner_login="test-org", app_id=4242, client_id="Iv1.public"
+            slug="emend-test", owner_login="test-org", app_id=4242, client_id="Iv1.public"
         )
 
     async def ensure_config(self):
@@ -90,7 +90,7 @@ async def test_no_installation_shows_install_link(ctx):
     _login(ctx)
     r = await ctx.client.get("/app/projects/new")
     assert r.status_code == 200
-    assert "https://github.com/apps/healcode-test/installations/new" in r.text
+    assert "https://github.com/apps/emend-test/installations/new" in r.text
 
 
 async def test_new_page_lists_only_allowed_installations(ctx, session_factory):

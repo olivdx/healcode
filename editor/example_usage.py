@@ -1,5 +1,5 @@
 """
-Example usage of HealCode Editor Module with actual demo.py file
+Example usage of Emend Editor Module with actual demo.py file
 """
 
 import asyncio
@@ -421,7 +421,7 @@ async def demo_concurrent_editing():
 
 def main():
     """Run all demos"""
-    print("🎯 HEALCODE EDITOR MODULE - COMPLETE DEMO")
+    print("🎯 EMEND EDITOR MODULE - COMPLETE DEMO")
     print("=" * 60)
     
     print("\n🔥 Running Basic Editing Demo...")

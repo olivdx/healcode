@@ -8,13 +8,13 @@ import pytest_asyncio
 import respx
 from sqlalchemy import select, text
 
-from healcode.api.app import create_app
-from healcode.auth.deps import SESSION_COOKIE
-from healcode.auth.tokens import issue_session_token
-from healcode.web.csrf import csrf_token_for
-from healcode.db.models import GitHubInstallation, Role, User
-from healcode.github_app.manifest import build_manifest
-from healcode.gitops.provider import ProviderError
+from emend.api.app import create_app
+from emend.auth.deps import SESSION_COOKIE
+from emend.auth.tokens import issue_session_token
+from emend.web.csrf import csrf_token_for
+from emend.db.models import GitHubInstallation, Role, User
+from emend.github_app.manifest import build_manifest
+from emend.gitops.provider import ProviderError
 
 SETUP_TOKEN = "s" * 40
 API = "https://api.github.com"
@@ -171,7 +171,7 @@ async def test_manifest_contains_exact_permissions_and_urls(ctx):
     assert manifest["callback_urls"] == ["http://localhost:8000/auth/github/callback"]
     assert manifest["setup_url"] == "http://localhost:8000/github/installed"
     assert manifest["setup_on_update"] is True
-    assert manifest["name"] == "HealCode test-org"
+    assert manifest["name"] == "Emend test-org"
 
 
 def test_manifest_name_truncated(settings):
@@ -181,7 +181,7 @@ def test_manifest_name_truncated(settings):
 
 CONVERSION = {
     "id": 777,
-    "slug": "healcode-test-org",
+    "slug": "emend-test-org",
     "owner": {"login": "test-org"},
     "client_id": "Iv1.abc",
     "client_secret": "CLIENT-SECRET-VALUE",
@@ -233,7 +233,7 @@ async def test_callback_saves_encrypted_config_and_redirects_to_install(ctx, ses
     route = respx.post(f"{API}/app-manifests/abc/conversions").respond(201, json=CONVERSION)
     r = await client.get("/setup/github/callback", params={"code": "abc", "state": state})
     assert r.status_code in (302, 303, 307)
-    assert r.headers["location"] == "https://github.com/apps/healcode-test-org/installations/new"
+    assert r.headers["location"] == "https://github.com/apps/emend-test-org/installations/new"
     req = route.calls[0].request
     assert req.headers["x-github-api-version"] == "2022-11-28"
     assert req.headers["accept"] == "application/vnd.github+json"
@@ -244,7 +244,7 @@ async def test_callback_saves_encrypted_config_and_redirects_to_install(ctx, ses
     blob = b"".join(bytes(v) for v in row.values() if isinstance(v, (bytes, memoryview)))
     for secret in (b"CLIENT-SECRET-VALUE", b"PEM-SECRET", b"WEBHOOK-SECRET-VALUE"):
         assert secret not in blob
-    assert row["app_id"] == 777 and row["slug"] == "healcode-test-org"
+    assert row["app_id"] == 777 and row["slug"] == "emend-test-org"
     assert "CLIENT-SECRET-VALUE" not in r.text
 
 
@@ -263,8 +263,8 @@ async def test_setup_disabled_once_configured(ctx):
 async def test_setup_404_when_stored_config_undecryptable(ctx, session_factory):
     from cryptography.fernet import Fernet
 
-    from healcode.github_app.config import AppConfig, save_app_config
-    from healcode.secrets import SecretBox
+    from emend.github_app.config import AppConfig, save_app_config
+    from emend.secrets import SecretBox
 
     client, _, _ = ctx
     async with session_factory() as s:
@@ -289,7 +289,7 @@ async def test_setup_404_when_env_configured(session_factory, settings):
 
 @respx.mock
 async def test_callback_concurrent_save_conflict_409(ctx, session_factory, monkeypatch):
-    from healcode.github_app import routes
+    from emend.github_app import routes
 
     client, _, fake = ctx
     state = await _start(client)

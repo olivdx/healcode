@@ -1,6 +1,6 @@
 from fastapi.routing import APIRoute
 
-from healcode.web.csrf import csrf_token_for, verify_csrf
+from emend.web.csrf import csrf_token_for, verify_csrf
 
 CSP = "default-src 'self'; frame-ancestors 'none'"
 NEW = {
@@ -152,7 +152,7 @@ def test_every_app_post_route_has_csrf_dependency(ctx):
 
 
 async def test_app_config_error_maps_to_503(ctx):
-    from healcode.github_app.config import AppConfigError
+    from emend.github_app.config import AppConfigError
 
     async def boom():
         raise AppConfigError("secret-ish")

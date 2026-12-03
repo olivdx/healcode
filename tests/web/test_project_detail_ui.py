@@ -2,8 +2,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from healcode.db.models import ErrorGroup, FixJob, GroupStatus, JobState, Project
-from healcode.ingest.service import hash_ingest_key
+from emend.db.models import ErrorGroup, FixJob, GroupStatus, JobState, Project
+from emend.ingest.service import hash_ingest_key
 
 MISSING = "00000000-0000-0000-0000-000000000000"
 

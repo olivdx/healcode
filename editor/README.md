@@ -1,4 +1,4 @@
-# HealCode Editor Module
+# Emend Editor Module
 
 A comprehensive file editing system with concurrent access, backup management, and multiple editing strategies for safe code modifications.
 
@@ -47,7 +47,7 @@ async def main():
     result = await editor.edit_line(
         file_path="example.py",
         line_number=5,
-        new_content="    print('Hello, HealCode!')"
+        new_content="    print('Hello, Emend!')"
     )
     
     if result.success:
@@ -317,9 +317,9 @@ Run the example script to test functionality:
 python -m editor.example_usage
 ```
 
-## Integration with HealCode System
+## Integration with Emend System
 
-The editor module integrates with the broader HealCode system:
+The editor module integrates with the broader Emend system:
 
 ```python
 # In orchestrator service
@@ -369,4 +369,4 @@ class MyCustomEditor(EditorInterface):
 
 ## License
 
-This module is part of the HealCode project. 
+This module is part of the Emend project. 

@@ -3,9 +3,9 @@ from datetime import datetime, timezone
 import httpx
 import pytest_asyncio
 
-from healcode.api.app import create_app
-from healcode.auth.tokens import issue_session_token
-from healcode.db.models import (
+from emend.api.app import create_app
+from emend.auth.tokens import issue_session_token
+from emend.db.models import (
     ErrorGroup,
     FixJob,
     GroupStatus,
@@ -13,7 +13,7 @@ from healcode.db.models import (
     Role,
     User,
 )
-from healcode.ingest.service import hash_ingest_key
+from emend.ingest.service import hash_ingest_key
 
 KEY = "seed-key"
 

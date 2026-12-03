@@ -10,7 +10,7 @@ from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 
-from healcode.db.models import (
+from emend.db.models import (
     ACTIVE_JOB_STATES,
     Base,
     ErrorGroup,

@@ -4,33 +4,33 @@
 
 | Component | Process | Responsibility |
 |---|---|---|
-| **API + admin UI** | `uvicorn healcode.api.app:create_app --factory` | JSON API, error ingest, GitHub App setup and login, server-rendered admin UI under `/app`. |
-| **Fix worker** | `arq healcode.worker.arq_app.WorkerSettings` | Runs fix jobs: checkout, context, LLM, patch, syntax check, push, pull request. |
+| **API + admin UI** | `uvicorn emend.api.app:create_app --factory` | JSON API, error ingest, GitHub App setup and login, server-rendered admin UI under `/app`. |
+| **Fix worker** | `arq emend.worker.arq_app.WorkerSettings` | Runs fix jobs: checkout, context, LLM, patch, syntax check, push, pull request. |
 | **Postgres** | `postgres:16` | Projects, error groups/events, jobs/attempts, users, GitHub App config and installations. |
 | **Redis** | `redis:7` | arq job queue, per-project job lock. |
 | **Git store** | worker volume `var/workspaces` | One bare mirror per repository, one worktree per running job. |
 | **Migrations** | one-shot `alembic upgrade head` | Schema management (`migrations/`). |
 
-All services are defined in `docker-compose.yml` and built from `docker/healcode.Dockerfile`. Only the API publishes a port (`8000`).
+All services are defined in `docker-compose.yml` and built from `docker/emend.Dockerfile`. Only the API publishes a port (`8000`).
 
 ```mermaid
 flowchart TB
-    subgraph api["API process (healcode.api)"]
+    subgraph api["API process (emend.api)"]
         ROUTES[JSON routes<br/>projects, jobs, errors]
-        INGEST[Ingest<br/>healcode.ingest]
-        AUTH[GitHub login<br/>healcode.auth]
-        SETUP[GitHub App setup<br/>healcode.github_app]
-        WEB[Admin UI<br/>healcode.web]
+        INGEST[Ingest<br/>emend.ingest]
+        AUTH[GitHub login<br/>emend.auth]
+        SETUP[GitHub App setup<br/>emend.github_app]
+        WEB[Admin UI<br/>emend.web]
     end
 
-    subgraph worker["Worker process (healcode.worker)"]
+    subgraph worker["Worker process (emend.worker)"]
         JOB[run_fix_job]
-        FIXER[Context, prompt, patch, syntax<br/>healcode.fixer]
-        GITOPS[GitWorkspace<br/>healcode.gitops.workspace]
+        FIXER[Context, prompt, patch, syntax<br/>emend.fixer]
+        GITOPS[GitWorkspace<br/>emend.gitops.workspace]
     end
 
-    PROVIDER[ConfiguredGitHubProvider<br/>healcode.github_app.provider]
-    LLMC[LangChainLLM<br/>healcode.fixer.llm]
+    PROVIDER[ConfiguredGitHubProvider<br/>emend.github_app.provider]
+    LLMC[LangChainLLM<br/>emend.fixer.llm]
 
     INGEST -->|enqueue job id| REDIS[(Redis)]
     REDIS --> JOB
@@ -60,7 +60,7 @@ flowchart TB
 ## Code layout
 
 ```
-healcode/
+emend/
   api/          create_app, JSON routes for projects, jobs, error actions
   auth/         GitHub login (OAuth via the GitHub App), session JWT, role checks
   db/           ORM models, sessions, UtcDateTime

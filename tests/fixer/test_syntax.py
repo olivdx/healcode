@@ -1,4 +1,4 @@
-from healcode.fixer.syntax import check_syntax
+from emend.fixer.syntax import check_syntax
 
 
 def _f(tmp_path, name, text):

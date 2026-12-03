@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from healcode.gitops.workspace import BaseBranchNotFound, GitError, GitWorkspace
+from emend.gitops.workspace import BaseBranchNotFound, GitError, GitWorkspace
 
 
 def _git(*args, cwd=None) -> str:
@@ -20,36 +20,36 @@ def ws(tmp_path, remote_repo):
 
 
 def test_add_worktree_creates_branch_from_base(ws, remote_repo_path):
-    path, base_sha = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-1")
+    path, base_sha = ws.add_worktree(uuid.uuid4(), "main", "emend/fix-1")
     main_sha = _git("rev-parse", "refs/heads/main", cwd=remote_repo_path)
     assert base_sha == main_sha
     assert _git("rev-parse", "HEAD", cwd=path) == main_sha
-    assert _git("branch", "--show-current", cwd=path) == "healcode/fix-1"
+    assert _git("branch", "--show-current", cwd=path) == "emend/fix-1"
     # idempotent mirror refresh
     ws.ensure_mirror()
 
 
 def test_add_worktree_missing_base_raises(ws):
     with pytest.raises(BaseBranchNotFound):
-        ws.add_worktree(uuid.uuid4(), "nope", "healcode/x")
+        ws.add_worktree(uuid.uuid4(), "nope", "emend/x")
 
 
 def test_commit_and_push_creates_remote_branch(ws, remote_repo_path):
-    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-2")
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/fix-2")
     (path / "app.py").write_text("def total(xs):\n    return sum(xs)\n", newline="\n")
     d = ws.diff(path)
     assert "-    return sum(xs) / 0" in d
     assert "+    return sum(xs)" in d
     sha = ws.commit_all(path, "fix: total")
     assert len(sha) == 40
-    ws.push(path, "healcode/fix-2")
-    out = _git("ls-remote", "--heads", str(remote_repo_path), "healcode/fix-2")
+    ws.push(path, "emend/fix-2")
+    out = _git("ls-remote", "--heads", str(remote_repo_path), "emend/fix-2")
     assert out.split()[0] == sha
-    assert "healcode[bot]" in _git("log", "-1", "--format=%an <%ae>", cwd=path)
+    assert "emend[bot]" in _git("log", "-1", "--format=%an <%ae>", cwd=path)
 
 
 def test_commit_nothing_raises(ws):
-    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-3")
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/fix-3")
     with pytest.raises(GitError, match="nothing to commit"):
         ws.commit_all(path, "noop")
 
@@ -58,10 +58,10 @@ def test_auth_header_not_persisted(tmp_path, remote_repo):
     root = tmp_path / "ws"
     w = GitWorkspace(root, remote_repo, "Authorization: Basic SECRETTOKEN")
     w.ensure_mirror()
-    path, _ = w.add_worktree(uuid.uuid4(), "main", "healcode/fix-4")
+    path, _ = w.add_worktree(uuid.uuid4(), "main", "emend/fix-4")
     (path / "app.py").write_text("x = 1\n")
     w.commit_all(path, "c")
-    w.push(path, "healcode/fix-4")
+    w.push(path, "emend/fix-4")
     w.ensure_mirror()
     for f in root.rglob("*"):
         if f.is_file():
@@ -81,7 +81,7 @@ def test_git_error_message_redacts_auth_header(tmp_path):
 
 
 def test_reset_discards_changes(ws):
-    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-5")
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/fix-5")
     (path / "app.py").write_text("changed\n")
     (path / "junk.txt").write_text("junk\n")
     ws.reset(path)
@@ -92,14 +92,14 @@ def test_reset_discards_changes(ws):
 
 def test_remove_worktree_idempotent(ws):
     jid = uuid.uuid4()
-    path, _ = ws.add_worktree(jid, "main", "healcode/fix-6")
+    path, _ = ws.add_worktree(jid, "main", "emend/fix-6")
     ws.remove_worktree(jid)
     assert not path.exists()
     ws.remove_worktree(jid)
 
 
 def test_reset_after_diff_removes_new_files(ws):
-    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-7")
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/fix-7")
     (path / "new.py").write_text("x = 1\n")
     assert "new.py" in ws.diff(path)
     ws.reset(path)
@@ -108,19 +108,19 @@ def test_reset_after_diff_removes_new_files(ws):
 
 
 def test_push_refuses_base_and_bad_branch(ws):
-    path, _ = ws.add_worktree(uuid.uuid4(), "main", "healcode/fix-8")
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/fix-8")
     with pytest.raises(GitError):
         ws.push(path, "main")
     with pytest.raises(GitError):
-        ws.push(path, "healcode/bad..name")
+        ws.push(path, "emend/bad..name")
 
 
 def test_readd_same_branch_and_branch_deleted_on_remove(ws):
     jid = uuid.uuid4()
-    ws.add_worktree(jid, "main", "healcode/fix-9")
+    ws.add_worktree(jid, "main", "emend/fix-9")
     ws.remove_worktree(jid)
-    assert _git("-C", str(ws.mirror), "branch", "--list", "healcode/fix-9") == ""
-    path, _ = ws.add_worktree(jid, "main", "healcode/fix-9")
+    assert _git("-C", str(ws.mirror), "branch", "--list", "emend/fix-9") == ""
+    path, _ = ws.add_worktree(jid, "main", "emend/fix-9")
     assert path.exists()
 
 
@@ -138,7 +138,7 @@ def test_ensure_mirror_repairs_missing_origin_and_wrong_url(tmp_path, remote_rep
 @pytest.mark.parametrize("base", ["main~0", "main:app.py", "main^", "main@{1}", ""])
 def test_invalid_base_branch_raises(ws, base):
     with pytest.raises(BaseBranchNotFound):
-        ws.add_worktree(uuid.uuid4(), base, "healcode/x")
+        ws.add_worktree(uuid.uuid4(), base, "emend/x")
 
 
 @pytest.mark.parametrize("var", ["GIT_TRACE", "GIT_TRACE2_EVENT", "GIT_TRACE_CURL"])
@@ -155,7 +155,7 @@ def test_host_git_trace_does_not_receive_header(tmp_path, monkeypatch, var):
 
 
 def test_network_ops_get_long_timeout_local_ops_short(tmp_path, monkeypatch):
-    import healcode.gitops.workspace as ws_mod
+    import emend.gitops.workspace as ws_mod
 
     calls = []
 

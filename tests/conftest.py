@@ -2,7 +2,7 @@ import pytest_asyncio
 import pytest
 from cryptography.fernet import Fernet
 
-from healcode.config import Settings
+from emend.config import Settings
 
 
 @pytest.fixture
@@ -25,8 +25,8 @@ def settings() -> Settings:
 
 @pytest_asyncio.fixture
 async def session_factory(tmp_path):
-    from healcode.db.models import Base
-    from healcode.db.session import make_engine, make_session_factory
+    from emend.db.models import Base
+    from emend.db.session import make_engine, make_session_factory
 
     engine = make_engine(f"sqlite+aiosqlite:///{tmp_path}/test.db")
     async with engine.begin() as conn:
@@ -102,7 +102,7 @@ class FakeGitProvider:
         labels: list[str],
     ) -> str:
         if self.fail_open_pr:
-            from healcode.gitops.provider import ProviderError
+            from emend.gitops.provider import ProviderError
 
             raise ProviderError(500, "fake open_pull_request failure")
         self.prs.append(

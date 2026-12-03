@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from healcode.db.models import ErrorGroup, FixJob, GroupStatus, JobAttempt, JobState
+from emend.db.models import ErrorGroup, FixJob, GroupStatus, JobAttempt, JobState
 
 
 async def _group(ctx, gid=None):
@@ -116,7 +116,7 @@ async def test_db_rejects_second_active_job_for_group(ctx):
 async def test_concurrent_manual_fix_one_202_one_409(ctx, monkeypatch):
     import asyncio
 
-    from healcode.ingest import service
+    from emend.ingest import service
 
     barrier = asyncio.Barrier(2)
 
@@ -139,7 +139,7 @@ async def test_concurrent_manual_fix_one_202_one_409(ctx, monkeypatch):
 
 
 async def test_cancel_loses_race_with_worker_409(ctx, monkeypatch):
-    from healcode.api import jobs as jobs_mod
+    from emend.api import jobs as jobs_mod
 
     jid = await ctx.make_job(JobState.QUEUED)
     async with ctx.session_factory() as s:

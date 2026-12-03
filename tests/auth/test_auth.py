@@ -8,12 +8,12 @@ import respx
 from fastapi import Depends, FastAPI
 from sqlalchemy import select
 
-from healcode.auth.deps import current_user, require_admin
-from healcode.auth.github_oauth import router
-from healcode.auth.tokens import InvalidSession, decode_session_token, issue_session_token
-from healcode.db.models import Role, User
-from healcode.github_app.config import AppConfig, save_app_config
-from healcode.secrets import SecretBox
+from emend.auth.deps import current_user, require_admin
+from emend.auth.github_oauth import router
+from emend.auth.tokens import InvalidSession, decode_session_token, issue_session_token
+from emend.db.models import Role, User
+from emend.github_app.config import AppConfig, save_app_config
+from emend.secrets import SecretBox
 
 TOKEN_URL = "https://github.com/login/oauth/access_token"
 
@@ -308,7 +308,7 @@ async def test_callback_redirects_to_app(ctx):
 
 
 async def test_root_redirects_to_app(session_factory, settings):
-    from healcode.api.app import create_app
+    from emend.api.app import create_app
 
     app = create_app(settings, session_factory=session_factory, enqueue=lambda j: None)
     async with httpx.AsyncClient(

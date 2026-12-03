@@ -3,9 +3,9 @@ import uuid
 import pytest
 from arq import Retry
 
-from healcode.db.models import JobState
-from healcode.worker import arq_app
-from healcode.worker.job import Deferred
+from emend.db.models import JobState
+from emend.worker import arq_app
+from emend.worker.job import Deferred
 
 
 async def test_fix_job_returns_final_state_value(monkeypatch):
@@ -71,7 +71,7 @@ async def test_close_enqueue_pool_closes_and_resets(monkeypatch):
 
 
 async def test_last_try_deferral_cancels_job_and_reopens_group(monkeypatch, session_factory):
-    from healcode.db.models import ErrorGroup, FixJob, GroupStatus, Project
+    from emend.db.models import ErrorGroup, FixJob, GroupStatus, Project
     from types import SimpleNamespace
 
     async with session_factory() as s:
@@ -110,7 +110,7 @@ async def test_last_try_deferral_cancels_job_and_reopens_group(monkeypatch, sess
 
 
 async def _seed_job(session_factory, state):
-    from healcode.db.models import ErrorGroup, FixJob, GroupStatus, Project
+    from emend.db.models import ErrorGroup, FixJob, GroupStatus, Project
 
     async with session_factory() as s:
         p = Project(name="p", github_installation_id=1, repo_full_name="o/r",
@@ -142,7 +142,7 @@ def _deps(session_factory, tmp_path):
 async def test_rerun_after_worker_death_fails_interrupted_job(
     monkeypatch, session_factory, tmp_path
 ):
-    from healcode.db.models import ErrorGroup, FixJob, GroupStatus
+    from emend.db.models import ErrorGroup, FixJob, GroupStatus
 
     jid, gid = await _seed_job(session_factory, JobState.PATCHING)
 
@@ -161,7 +161,7 @@ async def test_rerun_after_worker_death_fails_interrupted_job(
 
 
 async def test_first_try_with_active_job_is_untouched(session_factory, tmp_path):
-    from healcode.db.models import ErrorGroup, FixJob, GroupStatus
+    from emend.db.models import ErrorGroup, FixJob, GroupStatus
 
     jid, gid = await _seed_job(session_factory, JobState.PATCHING)
     ctx = {"deps": _deps(session_factory, tmp_path), "job_try": 1}
@@ -191,8 +191,8 @@ async def test_rerun_of_queued_job_runs_normally(monkeypatch, session_factory, t
 async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
     from cryptography.fernet import Fernet
 
-    from healcode.config import Settings
-    from healcode.github_app.provider import ConfiguredGitHubProvider
+    from emend.config import Settings
+    from emend.github_app.provider import ConfiguredGitHubProvider
 
     settings = Settings(
         _env_file=None,
@@ -218,9 +218,9 @@ async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
 
 
 async def test_job_fails_when_github_app_not_configured(session_factory, settings, tmp_path):
-    from healcode.db.models import ErrorGroup, FixJob
-    from healcode.github_app.provider import ConfiguredGitHubProvider
-    from healcode.worker.job import InMemoryLocker, WorkerDeps
+    from emend.db.models import ErrorGroup, FixJob
+    from emend.github_app.provider import ConfiguredGitHubProvider
+    from emend.worker.job import InMemoryLocker, WorkerDeps
 
     import httpx
 
@@ -255,11 +255,11 @@ async def test_job_fails_cleanly_when_stored_app_config_undecryptable(
     import httpx
     from cryptography.fernet import Fernet
 
-    from healcode.db.models import FixJob
-    from healcode.github_app.config import AppConfig, save_app_config
-    from healcode.github_app.provider import ConfiguredGitHubProvider
-    from healcode.secrets import SecretBox
-    from healcode.worker.job import InMemoryLocker, WorkerDeps
+    from emend.db.models import FixJob
+    from emend.github_app.config import AppConfig, save_app_config
+    from emend.github_app.provider import ConfiguredGitHubProvider
+    from emend.secrets import SecretBox
+    from emend.worker.job import InMemoryLocker, WorkerDeps
 
     jid, _ = await _seed_job(session_factory, JobState.QUEUED)
     async with session_factory() as s:
@@ -302,7 +302,7 @@ async def test_fix_job_maps_deferred_delay_to_retry(monkeypatch):
 async def test_last_try_llm_deferral_gives_up_with_llm_reason(monkeypatch, session_factory):
     from types import SimpleNamespace
 
-    from healcode.db.models import ErrorGroup, FixJob, GroupStatus
+    from emend.db.models import ErrorGroup, FixJob, GroupStatus
 
     jid, gid = await _seed_job(session_factory, JobState.QUEUED)
 
@@ -325,7 +325,7 @@ async def test_last_try_llm_deferral_gives_up_with_llm_reason(monkeypatch, sessi
 async def test_on_startup_passes_llm_timeout_and_context_size(monkeypatch, tmp_path):
     from cryptography.fernet import Fernet
 
-    from healcode.config import Settings
+    from emend.config import Settings
 
     settings = Settings(
         _env_file=None,

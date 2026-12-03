@@ -5,8 +5,8 @@ import asyncio
 import httpx
 import pytest
 
-from healcode.fixer import llm as llm_mod
-from healcode.fixer.llm import (
+from emend.fixer import llm as llm_mod
+from emend.fixer.llm import (
     LangChainLLM,
     LLMTemporarilyUnavailable,
     _no_retry_kwargs,
@@ -280,7 +280,7 @@ def test_timeout_kwarg_is_accepted_by_installed_integrations(cls_path, kwargs):
     "model", ["gemini-2.5-flash", "google_vertexai:gemini-2.5-flash", "ollama:llama3"]
 )
 def test_warns_once_for_provider_without_retry_disabling(model, caplog):
-    with caplog.at_level("WARNING", logger="healcode.fixer.llm"):
+    with caplog.at_level("WARNING", logger="emend.fixer.llm"):
         LangChainLLM(model)
     warns = [r for r in caplog.records if r.levelname == "WARNING"]
     assert len(warns) == 1 and model in warns[0].getMessage()
@@ -290,7 +290,7 @@ def test_warns_once_for_provider_without_retry_disabling(model, caplog):
     "model", ["google_genai:gemini-2.5-flash", "anthropic:claude-x", "openai:gpt-4o", "gpt-4o"]
 )
 def test_no_warning_for_covered_providers(model, caplog):
-    with caplog.at_level("WARNING", logger="healcode.fixer.llm"):
+    with caplog.at_level("WARNING", logger="emend.fixer.llm"):
         LangChainLLM(model)
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
@@ -301,7 +301,7 @@ async def test_warning_is_not_repeated_per_call(monkeypatch, caplog):
             return type("M", (), {"content": "ok"})()
 
     monkeypatch.setattr(llm_mod, "init_chat_model", lambda m, **kw: Chat())
-    with caplog.at_level("WARNING", logger="healcode.fixer.llm"):
+    with caplog.at_level("WARNING", logger="emend.fixer.llm"):
         llm = LangChainLLM("gemini-x")
         await llm.complete("a")
         await llm.complete("b")

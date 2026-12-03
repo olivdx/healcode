@@ -1,13 +1,13 @@
 import pytest
 from cryptography.fernet import Fernet
 
-from healcode.github_app.config import (
+from emend.github_app.config import (
     AppConfig,
     AppConfigError,
     resolve_app_config,
     save_app_config,
 )
-from healcode.secrets import SecretBox
+from emend.secrets import SecretBox
 
 
 def _cfg(**kw):
