@@ -1,18 +1,22 @@
-<div id="job-status"{% if active %} hx-get="/app/jobs/{{ job.id }}/status" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+{% set tone = {"PR_OPENED": "ok", "BRANCH_PUSHED": "ok", "FAILED": "error", "NEEDS_HUMAN": "error", "CANCELLED": ""}.get(job.state.value, "unavailable") %}
+<section id="job-status"{% if active %} hx-get="/app/jobs/{{ job.id }}/status" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}>
+  <div class="section-head">
+    <h2>Details</h2>
+    <div class="actions">
+      {% if can_cancel %}
+      <button type="button" class="secondary" hx-post="/app/jobs/{{ job.id }}/cancel" hx-target="#job-feedback" hx-swap="innerHTML" hx-confirm="Cancel this job?">Cancel</button>
+      {% endif %}
+      {% if can_retry %}
+      <button type="button" hx-post="/app/jobs/{{ job.id }}/retry" hx-target="#job-feedback" hx-swap="innerHTML">Retry</button>
+      {% endif %}
+    </div>
+  </div>
   <dl>
-    <dt>Status</dt><dd>{{ job.state.value }}</dd>
-    <dt>Branch</dt><dd>{{ job.branch or "-" }}</dd>
-    <dt>Base SHA</dt><dd>{{ job.base_sha or "-" }}</dd>
+    <dt>Status</dt><dd><span class="badge{% if tone %} badge-{{ tone }}{% endif %}">{{ job.state.value }}</span></dd>
+    <dt>Branch</dt><dd>{% if job.branch %}<code>{{ job.branch }}</code>{% else %}-{% endif %}</dd>
+    <dt>Base SHA</dt><dd>{% if job.base_sha %}<code>{{ job.base_sha }}</code>{% else %}-{% endif %}</dd>
     <dt>PR</dt>
-    <dd>{% if job.pr_url is safe_pr_url %}<a href="{{ job.pr_url }}" rel="noopener noreferrer">{{ job.pr_url }}</a>{% else %}-{% endif %}</dd>
+    <dd>{% if job.pr_url is safe_pr_url %}<a class="text-link" href="{{ job.pr_url }}" rel="noopener noreferrer">{{ job.pr_url }}</a>{% else %}-{% endif %}</dd>
     {% if job.failure_reason %}<dt>Failure reason</dt><dd>{{ job.failure_reason }}</dd>{% endif %}
   </dl>
-  <div>
-    {% if can_cancel %}
-    <button type="button" class="secondary" hx-post="/app/jobs/{{ job.id }}/cancel" hx-target="#job-feedback" hx-swap="innerHTML" hx-confirm="Cancel this job?">Cancel</button>
-    {% endif %}
-    {% if can_retry %}
-    <button type="button" hx-post="/app/jobs/{{ job.id }}/retry" hx-target="#job-feedback" hx-swap="innerHTML">Retry</button>
-    {% endif %}
-  </div>
-</div>
+</section>
