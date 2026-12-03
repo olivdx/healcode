@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Job · Emend{% endblock %}
+{% block crumb %}Job{% endblock %}
 {% block content %}
 <h1>Job {{ job.id }}</h1>
 <p><a href="/app/projects/{{ job.project_id }}">Back to project</a></p>

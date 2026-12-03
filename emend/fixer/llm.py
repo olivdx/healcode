@@ -359,10 +359,28 @@ class LangChainLLM:
     surface as ``LLMTemporarilyUnavailable`` so the worker can defer the job.
     """
 
-    def __init__(self, model: str, timeout_s: float = 120) -> None:
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None = None,
+        timeout_s: float = 120,
+        base_url: str | None = None,
+    ) -> None:
         self._model_name = model
+        self._api_key = api_key
+        self._base_url = base_url
         self._provider = _provider_of(model)
         self._timeout_s = timeout_s
+        self._chat = None
+
+    def configure(self, model: str, api_key: str | None, base_url: str | None = None) -> None:
+        """Point the next call at another model, key, or base URL. Keeps the timeout."""
+        if model == self._model_name and api_key == self._api_key and base_url == self._base_url:
+            return
+        self._model_name = model
+        self._api_key = api_key
+        self._base_url = base_url
+        self._provider = _provider_of(model)
         self._chat = None
 
     async def complete(self, prompt: str) -> str:
@@ -370,7 +388,13 @@ class LangChainLLM:
             factory = init_chat_model
             if factory is None:
                 from langchain.chat_models import init_chat_model as factory
-            self._chat = factory(self._model_name, **_no_retry_kwargs(self._provider))
+            kwargs = dict(_no_retry_kwargs(self._provider))
+            if self._api_key:
+                key_arg = "google_api_key" if self._provider == "google_genai" else "api_key"
+                kwargs[key_arg] = self._api_key
+            if self._base_url and self._provider == "openai":
+                kwargs["base_url"] = self._base_url
+            self._chat = factory(self._model_name, **kwargs)
         if self._provider == "google_genai":
             _disable_google_client_retries(self._chat)
         logger.debug("llm request: prompt_chars=%d", len(prompt))

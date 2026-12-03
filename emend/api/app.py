@@ -80,7 +80,12 @@ def create_app(
     @app.middleware("http")
     async def security_headers(request: Request, call_next) -> Response:
         response = await call_next(request)
-        if response.headers.get("content-type", "").startswith("text/html"):
+        content_type = response.headers.get("content-type", "")
+        # Some Edge document modes ignore a stylesheet whose type includes a charset.
+        if content_type.startswith("text/css"):
+            response.headers["content-type"] = "text/css"
+            response.headers["cache-control"] = "no-cache"
+        if content_type.startswith("text/html"):
             # default-src does not cover form-action (left unrestricted on purpose: the setup
             # manifest form POSTs to github.com); frame-ancestors blocks clickjacking.
             response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"

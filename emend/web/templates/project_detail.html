@@ -1,87 +1,96 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} · Emend{% endblock %}
+{% block crumb %}{{ project.name }}{% endblock %}
 {% block content %}
-<h1>{{ project.name }}</h1>
-<p>{{ project.repo_full_name }}</p>
-
-<section>
-  <h2>Settings</h2>
-  {% if saved %}<p role="status">Settings saved.</p>{% endif %}
-  {% if is_admin %}
-  <form method="post" action="/app/projects/{{ project.id }}/settings">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>Base branch
-      <input type="text" name="base_branch" maxlength="255" value="{{ form.base_branch }}" required>
-    </label>
-    {% if field_errors.base_branch %}<small class="field-error" role="alert">{{ field_errors.base_branch }}</small>{% endif %}
-    <label>Mode
-      <select name="mode">
-        <option value="pr"{% if form.mode == "pr" %} selected{% endif %}>pr</option>
-        <option value="branch_only"{% if form.mode == "branch_only" %} selected{% endif %}>branch_only</option>
-      </select>
-    </label>
-    {% if field_errors.mode %}<small class="field-error" role="alert">{{ field_errors.mode }}</small>{% endif %}
-    <label>Path mappings (one per line: from =&gt; to)
-      <textarea name="path_mappings" rows="4">{{ form.path_mappings }}</textarea>
-    </label>
-    {% if field_errors.path_mappings %}<small class="field-error" role="alert">{{ field_errors.path_mappings }}</small>{% endif %}
-    <fieldset>
-      <legend>Guardrails (leave blank to use defaults)</legend>
-      {% for name, default in guardrail_defaults.items() %}
-      <label>{{ name }}
-        <input type="text" inputmode="numeric" name="{{ name }}" value="{{ form[name] }}" placeholder="{{ default }}">
-      </label>
-      {% if field_errors[name] %}<small class="field-error" role="alert">{{ field_errors[name] }}</small>{% endif %}
-      {% endfor %}
-      {% if field_errors.guardrails %}<small class="field-error" role="alert">{{ field_errors.guardrails }}</small>{% endif %}
-    </fieldset>
-    <button type="submit">Save settings</button>
-  </form>
-  {% else %}
-  <dl>
-    <dt>Base branch</dt><dd>{{ project.base_branch }}</dd>
-    <dt>Mode</dt><dd>{{ project.mode.value }}</dd>
-    <dt>Path mappings</dt><dd><pre>{{ form.path_mappings }}</pre></dd>
-    <dt>Guardrails</dt>
-    <dd>{% for name, default in guardrail_defaults.items() %}{{ name }}: {{ form[name] or default }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>
-  </dl>
-  {% endif %}
-</section>
-
-<section>
-  <h2>Ingest</h2>
-  <p>Ingest URL: <code>{{ ingest_url }}</code></p>
-  {% if is_admin %}
-  <button type="button" class="secondary"
-          hx-post="/app/projects/{{ project.id }}/rotate-key"
-          hx-confirm="Rotate the ingest key? The old key will stop working immediately."
-          hx-target="body" hx-swap="outerHTML">Xoay key</button>
-  {% endif %}
-</section>
-
-<section>
-  <h2>Errors</h2>
-  <table>
-    <thead><tr><th>Title</th><th>Status</th><th>Count</th><th>Last seen</th><th></th></tr></thead>
-    <tbody>
-    {% for g in groups %}{% with project_id=project.id, message=None %}{% include "partials/error_row.html" %}{% endwith %}
-    {% else %}
-    <tr><td colspan="5">No errors yet.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <p>
-    {% if page > 1 %}<a href="/app/projects/{{ project.id }}?page={{ page - 1 }}">Previous page</a>{% endif %}
-    Page {{ page }}
-    {% if has_next %}<a href="/app/projects/{{ project.id }}?page={{ page + 1 }}">Next page</a>{% endif %}
-  </p>
-</section>
-
-<section>
-  <h2>Recent jobs</h2>
-  <table>
-    <thead><tr><th>Job</th><th>Status</th><th>Attempts</th><th>Created</th><th>PR</th></tr></thead>
-    <tbody>{% include "partials/job_rows.html" %}</tbody>
-  </table>
-</section>
+<div class="page-head">
+  <h1>{{ project.name }}</h1>
+  <p class="lede">{{ project.repo_full_name }}</p>
+</div>
+<div class="split">
+  <div class="split-main">
+    <section>
+      <h2>Errors</h2>
+      <table>
+        <thead><tr><th>Title</th><th>Status</th><th>Count</th><th>Last seen</th><th></th></tr></thead>
+        <tbody>
+        {% for g in groups %}{% with project_id=project.id, message=None %}{% include "partials/error_row.html" %}{% endwith %}
+        {% else %}
+        <tr><td colspan="5">No errors yet.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="pager">
+        {% if page > 1 %}<a href="/app/projects/{{ project.id }}?page={{ page - 1 }}">Previous page</a>{% endif %}
+        Page {{ page }}
+        {% if has_next %}<a href="/app/projects/{{ project.id }}?page={{ page + 1 }}">Next page</a>{% endif %}
+      </p>
+    </section>
+    <section>
+      <h2>Recent jobs</h2>
+      <table>
+        <thead><tr><th>Job</th><th>Status</th><th>Attempts</th><th>Created</th><th>PR</th></tr></thead>
+        <tbody>{% include "partials/job_rows.html" %}</tbody>
+      </table>
+    </section>
+  </div>
+  <aside class="rail">
+    <section>
+      <h2>Settings</h2>
+      {% if saved %}<p role="status">Settings saved.</p>{% endif %}
+      {% if is_admin %}
+      <form method="post" action="/app/projects/{{ project.id }}/settings">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Base branch
+          <input type="text" name="base_branch" maxlength="255" value="{{ form.base_branch }}" required>
+        </label>
+        {% if field_errors.base_branch %}<small class="field-error" role="alert">{{ field_errors.base_branch }}</small>{% endif %}
+        <label>Mode
+          <select name="mode">
+            <option value="pr"{% if form.mode == "pr" %} selected{% endif %}>Pull request</option>
+            <option value="branch_only"{% if form.mode == "branch_only" %} selected{% endif %}>Branch only</option>
+          </select>
+        </label>
+        {% if field_errors.mode %}<small class="field-error" role="alert">{{ field_errors.mode }}</small>{% endif %}
+        <label>Path mappings (one per line: from =&gt; to)
+          <textarea name="path_mappings" rows="4">{{ form.path_mappings }}</textarea>
+        </label>
+        {% if field_errors.path_mappings %}<small class="field-error" role="alert">{{ field_errors.path_mappings }}</small>{% endif %}
+        <div class="field-group">
+          <p class="field-group-title">Guardrails (leave blank to use defaults)</p>
+          {% for name, default in guardrail_defaults.items() %}
+          <label>{{ name.replace('_', ' ') | capitalize }}
+            <input type="text" inputmode="numeric" name="{{ name }}" value="{{ form[name] }}" placeholder="{{ default }}">
+          </label>
+          {% if field_errors[name] %}<small class="field-error" role="alert">{{ field_errors[name] }}</small>{% endif %}
+          {% endfor %}
+          {% if field_errors.guardrails %}<small class="field-error" role="alert">{{ field_errors.guardrails }}</small>{% endif %}
+        </div>
+        <button type="submit">Save settings</button>
+      </form>
+      {% else %}
+      <dl>
+        <dt>Base branch</dt><dd>{{ project.base_branch }}</dd>
+        <dt>Mode</dt><dd>{{ "Pull request" if project.mode.value == "pr" else "Branch only" }}</dd>
+        <dt>Path mappings</dt><dd><pre>{{ form.path_mappings }}</pre></dd>
+        <dt>Guardrails</dt>
+        <dd>{% for name, default in guardrail_defaults.items() %}{{ name.replace('_', ' ') | capitalize }}: {{ form[name] or default }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+      </dl>
+      {% endif %}
+    </section>
+    <section>
+      <h2>Ingest</h2>
+      <div class="field-group">
+        <label>Ingest URL
+          <code class="field-value">{{ ingest_url }}</code>
+        </label>
+        {% if is_admin %}
+        <button type="button" class="secondary"
+                hx-post="/app/projects/{{ project.id }}/rotate-key"
+                hx-confirm="Rotate the ingest key? The old key will stop working immediately."
+                hx-target="body" hx-swap="outerHTML">Rotate key</button>
+        {% endif %}
+      </div>
+    </section>
+  </aside>
+</div>
 {% endblock %}

@@ -15,7 +15,9 @@ from arq.connections import ArqRedis, RedisSettings
 from emend.config import get_settings
 from emend.logging import configure_logging
 from emend.db.session import make_engine, make_session_factory
+from emend.fixer.ai_config import ResolvingLLM
 from emend.fixer.llm import LangChainLLM
+from emend.secrets import SecretBox
 from emend.github_app.provider import ConfiguredGitHubProvider
 from emend.db.models import JobState
 from emend.worker.job import (
@@ -89,9 +91,15 @@ async def on_startup(ctx: dict[str, Any]) -> None:
         # Resolves the GitHub App from the DB (or env) on first use, so setup through
         # the web UI takes effect without restarting the worker.
         provider=ConfiguredGitHubProvider(session_factory, settings, http),
-        llm=LangChainLLM(settings.llm_model),
+        llm=ResolvingLLM(
+            session_factory,
+            settings,
+            SecretBox(settings.secrets_key),
+            LangChainLLM(settings.llm_model, timeout_s=settings.llm_timeout_s),
+        ),
         locker=RedisLocker(ctx["redis"]),
         workspace_root=settings.workspace_root,
+        max_context_chars=settings.llm_max_context_chars,
     )
 
 

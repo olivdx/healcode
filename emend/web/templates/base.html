@@ -5,31 +5,73 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
   <title>{% block title %}Emend{% endblock %}</title>
-  <link rel="stylesheet" href="/static/pico.min.css">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" type="text/css" href="/static/app.css?v=7">
   <script src="/static/htmx.min.js" defer></script>
 </head>
 <body{% if csrf_token %} hx-headers="{{ {'X-CSRF-Token': csrf_token} | tojson | forceescape }}"{% endif %}>
-  <header class="container">
-    <nav>
-      <ul><li><strong>Emend</strong></li></ul>
-      {% if user %}
-      <ul>
-        <li><a href="/app">Project</a></li>
-        {% if user.role.value == "admin" %}<li><a href="/app/github">GitHub</a></li>{% endif %}
-        <li>
-          <form method="post" action="/app/logout">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="link">Sign out ({{ user.login }})</button>
-          </form>
-        </li>
-      </ul>
+{% if user %}
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Emend</span>
+    </div>
+    {% if user.role.value == "admin" %}
+    <a class="btn-new" href="/app/projects/new">+ New project</a>
+    {% endif %}
+    <nav class="side-nav">
+      <p class="nav-label">Main</p>
+      <a class="nav-link{% if request.url.path == '/app' or request.url.path.startswith('/app/projects') %} is-active{% endif %}" href="/app">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>
+        Projects
+      </a>
+      {% if user.role.value == "admin" %}
+      <a class="nav-link{% if request.url.path.startswith('/app/ai') %} is-active{% endif %}" href="/app/ai">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3"/></svg>
+        AI
+      </a>
+      <a class="nav-link{% if request.url.path.startswith('/app/github') %} is-active{% endif %}" href="/app/github">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+        GitHub
+      </a>
       {% endif %}
     </nav>
-  </header>
-  <main class="container">
-    <div id="flash" aria-live="polite"></div>
-    {% block content %}{% endblock %}
-  </main>
+    <div class="side-foot">
+      <form method="post" action="/app/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="nav-link sign-out">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 16l4-4-4-4M19 12H9"/></svg>
+          Sign out
+        </button>
+      </form>
+    </div>
+  </aside>
+  <div class="workspace">
+    <header class="top">
+      <p class="crumb">{% block crumb %}Workspace{% endblock %}</p>
+      <div class="top-user">
+        <span class="avatar">{{ user.login[:1] | upper }}</span>
+        <span class="who">{{ user.login }}</span>
+      </div>
+    </header>
+    <div class="canvas">
+{% else %}
+<div class="gate">
+  <div class="gate-card">
+    <div class="brand gate-brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Emend</span>
+    </div>
+{% endif %}
+      <div id="flash" aria-live="polite"></div>
+      {% block content %}{% endblock %}
+{% if user %}
+    </div>
+  </div>
+</div>
+{% else %}
+  </div>
+</div>
+{% endif %}
 </body>
 </html>

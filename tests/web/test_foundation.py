@@ -36,10 +36,12 @@ async def test_app_renders_for_logged_in_user(ctx):
     assert r.status_code == 200
     assert "admin" in r.text
     assert "/app/github" in r.text  # admin-only nav
+    assert "/app/ai" in r.text
     assert ctx.admin_csrf in r.text
     _login(ctx, ctx.member_session)
     r = await ctx.client.get("/app")
     assert "/app/github" not in r.text
+    assert "/app/ai" not in r.text
 
 
 async def test_csp_header_on_ui(ctx):

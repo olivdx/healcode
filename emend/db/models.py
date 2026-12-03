@@ -219,6 +219,44 @@ class GitHubAppRecord(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
 
 
+_AI_ACTIVE_WHERE = text("is_active")
+
+
+class AIStatus(str, enum.Enum):
+    """Health of a saved AI model, from its last real call or connection test."""
+
+    untested = "untested"
+    ok = "ok"
+    unavailable = "unavailable"  # transient: rate limit, overload, timeout
+    error = "error"  # auth, bad model, bad base URL...
+
+
+class AIConfigRecord(Base):
+    """A saved AI model. At most one row is active; with none, the env model is used."""
+
+    __tablename__ = "ai_models"
+    __table_args__ = (
+        Index(
+            "uq_ai_models_one_active",
+            "is_active",
+            unique=True,
+            sqlite_where=_AI_ACTIVE_WHERE,
+            postgresql_where=_AI_ACTIVE_WHERE,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    model: Mapped[str] = mapped_column(String(255))
+    api_key_enc: Mapped[bytes] = mapped_column(LargeBinary)
+    base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[AIStatus] = mapped_column(_enum(AIStatus), default=AIStatus.untested)
+    status_detail: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=_now, onupdate=_now)
+
+
 class GitHubInstallation(Base):
     __tablename__ = "github_installations"
 

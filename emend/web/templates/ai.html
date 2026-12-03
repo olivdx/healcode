@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}AI · Emend{% endblock %}
+{% block crumb %}AI{% endblock %}
+{% block content %}
+{% set labels = {"ok": "OK", "unavailable": "Unavailable", "error": "Error", "untested": "Not tested"} %}
+<div class="page-head">
+  <h1>AI</h1>
+  <p class="lede">Models that propose fixes. The active model is used for every new fix and overrides the environment.</p>
+</div>
+{% if notice %}<p role="status" class="notice">{{ notice }}</p>{% endif %}
+
+<section>
+  <h2>Models</h2>
+  <table class="ai-models">
+    <thead><tr><th>Model</th><th>Base URL</th><th>State</th><th>Status</th><th>Last checked</th><th></th></tr></thead>
+    <tbody>
+      {% for m in models %}
+      <tr>
+        <td><code>{{ m.model }}</code></td>
+        <td>{{ m.base_url or "Provider default" }}</td>
+        <td>{% if m.is_active %}<span class="badge badge-active">Active</span>{% else %}<span class="badge">Inactive</span>{% endif %}</td>
+        <td>
+          <span class="badge badge-{{ m.status.value }}">{{ labels[m.status.value] }}</span>
+          {% if m.status_detail %}<div class="status-detail">{{ m.status_detail }}</div>{% endif %}
+        </td>
+        <td>{{ m.checked_at.strftime("%Y-%m-%d %H:%M UTC") if m.checked_at else "-" }}</td>
+        <td class="row-actions">
+          <form method="post" action="/app/ai/models/{{ m.id }}/test" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="secondary">Test</button>
+          </form>
+          {% if not m.is_active %}
+          <form method="post" action="/app/ai/models/{{ m.id }}/activate" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit">Activate</button>
+          </form>
+          <form method="post" action="/app/ai/models/{{ m.id }}/delete" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="secondary danger">Delete</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      {% if source != "saved" %}
+      <tr>
+        <td><code>{{ env_model }}</code></td>
+        <td>From environment</td>
+        <td><span class="badge badge-active">Active</span></td>
+        <td><span class="badge">Environment</span><div class="status-detail">LLM_MODEL from .env, used until a model is saved here.</div></td>
+        <td>-</td>
+        <td></td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+</section>
+
+<div class="split split-even">
+  <section>
+    <h2>{{ "Edit active model" if source == "saved" else "Save a model" }}</h2>
+    {% if saved %}<p role="status">Settings saved.</p>{% endif %}
+    {% if source == "saved" %}
+    <p class="lede">A key is saved in Emend. Leave the field blank to keep it.</p>
+    {% else %}
+    <p class="lede">Nothing is saved yet. Until you save, fixes use the model from the environment.</p>
+    {% endif %}
+    <form method="post" action="/app/ai">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Model
+        <input type="text" name="model" maxlength="255" required value="{{ model }}" placeholder="openai:openrouter/free">
+      </label>
+      {% if field_errors.model %}<small class="field-error" role="alert">{{ field_errors.model }}</small>{% endif %}
+      <label>Base URL
+        <input type="text" name="base_url" maxlength="500" value="{{ base_url }}" placeholder="https://openrouter.ai/api/v1">
+      </label>
+      {% if field_errors.base_url %}<small class="field-error" role="alert">{{ field_errors.base_url }}</small>{% endif %}
+      <label>API key
+        <input type="password" name="api_key" maxlength="500" autocomplete="new-password" placeholder="{{ 'Leave blank to keep the saved key' if source == 'saved' else 'Provider API key' }}">
+      </label>
+      {% if field_errors.api_key %}<small class="field-error" role="alert">{{ field_errors.api_key }}</small>{% endif %}
+      <button type="submit">Save</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Add a model</h2>
+    <p class="lede">Keep another model ready and switch to it when the active one fails.</p>
+    <form method="post" action="/app/ai/models">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Model
+        <input type="text" name="model" maxlength="255" required value="{{ add_values.model or '' }}" placeholder="anthropic:claude-sonnet-4-5">
+      </label>
+      {% if add_errors.model %}<small class="field-error" role="alert">{{ add_errors.model }}</small>{% endif %}
+      <label>Base URL
+        <input type="text" name="base_url" maxlength="500" value="{{ add_values.base_url or '' }}" placeholder="Optional">
+      </label>
+      {% if add_errors.base_url %}<small class="field-error" role="alert">{{ add_errors.base_url }}</small>{% endif %}
+      <label>API key
+        <input type="password" name="api_key" maxlength="500" autocomplete="new-password" placeholder="Provider API key">
+      </label>
+      {% if add_errors.api_key %}<small class="field-error" role="alert">{{ add_errors.api_key }}</small>{% endif %}
+      <label class="check"><input type="checkbox" name="activate" value="1" {% if add_values.activate %}checked{% endif %}> Make it the active model</label>
+      <button type="submit">Add model</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

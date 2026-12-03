@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     allowed_github_org: str
     admin_github_logins: Annotated[list[str], NoDecode]
     llm_model: str
+    llm_timeout_s: float = Field(default=300, ge=10, le=1800)
+    llm_max_context_chars: int = Field(default=60_000, ge=5_000, le=400_000)
     workspace_root: Path = Path("var/workspaces")
     public_base_url: str
 

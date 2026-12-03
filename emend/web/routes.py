@@ -38,6 +38,16 @@ from emend.db.models import (
     User,
 )
 from emend.db.session import get_session
+from emend.fixer.ai_config import (
+    LLMConfigError,
+    activate_llm_config,
+    add_llm_config,
+    check_llm_config,
+    delete_llm_config,
+    list_llm_configs,
+    resolve_llm_config,
+    save_llm_config,
+)
 from emend.github_app.config import AppConfigError
 from emend.github_app.routes import SyncError, sync_installation_rows
 from emend.gitops.provider import ProviderError
@@ -57,6 +67,7 @@ JOBS_LIMIT = 20
 ROW_ACTIONS = ("fix", "ignore", "reopen")
 NO_STORE = {"Cache-Control": "no-store"}
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,99}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}:[A-Za-z0-9][A-Za-z0-9._:/-]{0,200}$")
 
 
 @router.get("/login", response_model=None)
@@ -633,6 +644,169 @@ async def cancel_job(
     except CancelConflict as exc:
         raise UiError(409, str(exc)) from None
     return _job_redirect(request, job_id)
+
+
+def _base_url_error(base_url: str) -> str | None:
+    if not base_url:
+        return None
+    if len(base_url) > 500 or any(ch.isspace() for ch in base_url):
+        return "Enter a URL without spaces."
+    if not base_url.startswith(("https://", "http://")):
+        return "Base URL must start with https://."
+    return None
+
+
+def _ai_key_error(api_key: str, saved: bool) -> str | None:
+    if not api_key:
+        return None if saved else "An API key is required the first time you save."
+    if len(api_key) < 8 or any(ch.isspace() for ch in api_key):
+        return "Enter the provider API key."
+    return None
+
+
+async def _ai_context(request: Request, session: AsyncSession) -> dict:
+    settings = request.app.state.settings
+    models = await list_llm_configs(session)
+    try:
+        current = await resolve_llm_config(session, settings, request.app.state.secret_box)
+        source, model, base_url = current.source, current.model, current.base_url or ""
+    except LLMConfigError:
+        active = next((m for m in models if m.is_active), None)
+        source = "saved"
+        model = active.model if active else settings.llm_model
+        base_url = (active.base_url or "") if active else ""
+    return {
+        "models": models,
+        "env_model": settings.llm_model,
+        "source": source,
+        "model": model,
+        "base_url": base_url,
+        "field_errors": {},
+        "add_errors": {},
+        "add_values": {},
+        "saved": False,
+        "notice": None,
+    }
+
+
+_AI_NOTICES = {
+    "saved": "Settings saved.",
+    "added": "Model added.",
+    "activated": "Model activated. New fixes use it from now on.",
+    "deleted": "Model deleted.",
+    "tested": "Connection test finished.",
+}
+
+
+def _ai_form_errors(model: str, api_key: str, base_url: str, has_key: bool) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    if MODEL_RE.fullmatch(model) is None:
+        errors["model"] = "Use provider:model, for example openai:openrouter/free."
+    key_error = _ai_key_error(api_key, has_key)
+    if key_error:
+        errors["api_key"] = key_error
+    url_error = _base_url_error(base_url)
+    if url_error:
+        errors["base_url"] = url_error
+    return errors
+
+
+@router.get("/ai", response_class=HTMLResponse)
+async def ai_page(
+    request: Request,
+    user: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    ctx = await _ai_context(request, session)
+    flag = next((k for k in _AI_NOTICES if request.query_params.get(k) == "1"), None)
+    ctx["saved"] = flag == "saved"
+    ctx["notice"] = _AI_NOTICES.get(flag) if flag else None
+    return await render(request, "ai.html", user=user, **ctx)
+
+
+def _ai_fields(form) -> tuple[str, str, str]:
+    return (
+        str(form.get("model") or "").strip(),
+        str(form.get("api_key") or "").strip(),
+        str(form.get("base_url") or "").strip().rstrip("/"),
+    )
+
+
+@router.post("/ai", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)])
+async def ai_save(
+    request: Request,
+    user: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """Edit the active model (or create the first one)."""
+    model, api_key, base_url = _ai_fields(await request.form())
+    ctx = await _ai_context(request, session)
+    errors = _ai_form_errors(model, api_key, base_url, ctx["source"] == "saved")
+    if errors:
+        ctx.update(model=model, base_url=base_url, field_errors=errors)
+        return await render(request, "ai.html", user=user, **ctx)
+    await save_llm_config(
+        session, request.app.state.secret_box, model, api_key or None, base_url or None
+    )
+    return RedirectResponse("/app/ai?saved=1", status_code=303)
+
+
+@router.post("/ai/models", response_class=HTMLResponse, dependencies=[Depends(verify_csrf)])
+async def ai_add_model(
+    request: Request,
+    user: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    form = await request.form()
+    model, api_key, base_url = _ai_fields(form)
+    activate = form.get("activate") == "1"
+    errors = _ai_form_errors(model, api_key, base_url, False)
+    if errors:
+        ctx = await _ai_context(request, session)
+        ctx.update(
+            add_errors=errors,
+            add_values={"model": model, "base_url": base_url, "activate": activate},
+        )
+        return await render(request, "ai.html", user=user, **ctx)
+    await add_llm_config(
+        session, request.app.state.secret_box, model, api_key, base_url or None, activate=activate
+    )
+    return RedirectResponse("/app/ai?added=1", status_code=303)
+
+
+@router.post("/ai/models/{config_id}/activate", dependencies=[Depends(verify_csrf)])
+async def ai_activate_model(
+    config_id: int,
+    _: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    if not await activate_llm_config(session, config_id):
+        raise UiError(404, "Model not found.")
+    return RedirectResponse("/app/ai?activated=1", status_code=303)
+
+
+@router.post("/ai/models/{config_id}/test", dependencies=[Depends(verify_csrf)])
+async def ai_test_model(
+    request: Request,
+    config_id: int,
+    _: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    factory = getattr(request.app.state, "llm_test_factory", None)
+    if await check_llm_config(session, request.app.state.secret_box, config_id, factory) is None:
+        raise UiError(404, "Model not found.")
+    return RedirectResponse("/app/ai?tested=1", status_code=303)
+
+
+@router.post("/ai/models/{config_id}/delete", dependencies=[Depends(verify_csrf)])
+async def ai_delete_model(
+    config_id: int,
+    _: User = Depends(ui_admin),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    if not await delete_llm_config(session, config_id):
+        raise UiError(409, "Only an inactive model can be deleted. Activate another model first.")
+    return RedirectResponse("/app/ai?deleted=1", status_code=303)
 
 
 @router.get("/github", response_class=HTMLResponse)

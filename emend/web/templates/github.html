@@ -1,21 +1,32 @@
 {% extends "base.html" %}
 {% block title %}GitHub · Emend{% endblock %}
+{% block crumb %}GitHub{% endblock %}
 {% block content %}
-<h1>GitHub App</h1>
-{% if cfg %}
-<dl>
-  <dt>Slug</dt><dd>{{ cfg.slug or "-" }}</dd>
-  <dt>Owner</dt><dd>{{ cfg.owner_login or "-" }}</dd>
-  <dt>App ID</dt><dd>{{ cfg.app_id }}</dd>
-  <dt>Client ID</dt><dd>{{ cfg.client_id }}</dd>
-</dl>
-{% else %}
-<p role="alert">The GitHub App is not configured or is unavailable.</p>
-{% endif %}
-<p>
-  {% if install_url %}<a role="button" href="{{ install_url }}" rel="noopener noreferrer">Install on more repos</a>{% endif %}
-  <button type="button" class="secondary" hx-post="/app/github/sync" hx-target="#installations" hx-swap="outerHTML">Sync</button>
-</p>
-<h2>Installations</h2>
-{% include "partials/installations_table.html" %}
+<div class="page-head page-head-row">
+  <div>
+    <h1>GitHub App</h1>
+    <p class="lede">The app Emend uses to read repos and open pull requests.</p>
+  </div>
+  <div class="actions">
+    <button type="button" class="secondary" hx-post="/app/github/sync" hx-target="#installations" hx-swap="outerHTML">Sync</button>
+    {% if install_url %}<a role="button" href="{{ install_url }}" rel="noopener noreferrer">Install on more repos</a>{% endif %}
+  </div>
+</div>
+<section>
+  <h2>App</h2>
+  {% if cfg %}
+  <dl>
+    <dt>Slug</dt><dd>{{ cfg.slug or "-" }}</dd>
+    <dt>Owner</dt><dd>{{ cfg.owner_login or "-" }}</dd>
+    <dt>App ID</dt><dd>{{ cfg.app_id }}</dd>
+    <dt>Client ID</dt><dd><code>{{ cfg.client_id }}</code></dd>
+  </dl>
+  {% else %}
+  <p role="alert">The GitHub App is not configured or is unavailable.</p>
+  {% endif %}
+</section>
+<section>
+  <h2>Installations</h2>
+  {% include "partials/installations_table.html" %}
+</section>
 {% endblock %}

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}New project · Emend{% endblock %}
+{% block crumb %}New project{% endblock %}
 {% block content %}
 <h1>New project</h1>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
@@ -24,8 +25,8 @@
   </label>
   <label>Mode
     <select name="mode">
-      <option value="pr"{% if form.mode != "branch_only" %} selected{% endif %}>pr</option>
-      <option value="branch_only"{% if form.mode == "branch_only" %} selected{% endif %}>branch_only</option>
+      <option value="pr"{% if form.mode != "branch_only" %} selected{% endif %}>Pull request</option>
+      <option value="branch_only"{% if form.mode == "branch_only" %} selected{% endif %}>Branch only</option>
     </select>
   </label>
   <button type="submit">New project</button>

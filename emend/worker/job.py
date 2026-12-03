@@ -43,6 +43,7 @@ from emend.domain.paths import (
     normalize_frame_path,
 )
 from emend.fixer.context import build_context
+from emend.fixer.ai_config import LLMConfigError
 from emend.fixer.llm import (
     FixProposal,
     LLMClient,
@@ -73,7 +74,7 @@ LLM_DEFER_MAX_S = 600
 LLM_DEFER_DEFAULT_S = 60
 WORKER_INTERRUPTED_REASON = "worker interrupted"
 _INTERRUPTIBLE_STATES = frozenset(ACTIVE_JOB_STATES - {JobState.QUEUED})
-_KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError, AppConfigError)
+_KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError, AppConfigError, LLMConfigError)
 CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
 
@@ -179,6 +180,7 @@ class WorkerDeps:
     llm: LLMClient
     locker: Locker
     workspace_root: Path
+    max_context_chars: int = 60_000
 
 
 _BRANCH_UNSAFE_RE = re.compile(r"[^0-9A-Za-z_-]")
@@ -492,6 +494,8 @@ class _JobRun:
             msg = f"base branch '{exc.base_branch}' not found"
         elif isinstance(exc, AppConfigError):
             msg = "github app config cannot be decrypted; check SECRETS_KEY"
+        elif isinstance(exc, LLMConfigError):
+            msg = str(exc)
         elif isinstance(exc, (GitError, ProviderError, PatchError, ProposalError)):
             # These messages are produced redacted by their modules.
             msg = f"{type(exc).__name__}: {exc}"
@@ -680,7 +684,9 @@ class _JobRun:
         """Return (proposal, attempts) on success or the last error message."""
         assert self.workspace is not None and self.worktree is not None
         ws, worktree = self.workspace, self.worktree
-        context = await asyncio.to_thread(build_context, worktree, event.frames)
+        context = await asyncio.to_thread(
+            build_context, worktree, event.frames, self.deps.max_context_chars
+        )
         max_attempts = self.project.guardrail("max_attempts")
         max_files = self.project.guardrail("max_files")
         max_diff_lines = self.project.guardrail("max_diff_lines")
