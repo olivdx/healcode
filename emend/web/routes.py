@@ -809,6 +809,22 @@ async def ai_delete_model(
     return RedirectResponse("/app/ai?deleted=1", status_code=303)
 
 
+@router.get("/docs", response_class=HTMLResponse)
+async def docs_page(
+    request: Request,
+    user: User = Depends(ui_user),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    projects = (await session.execute(select(Project).order_by(Project.name))).scalars()
+    return await render(
+        request,
+        "docs.html",
+        user=user,
+        base_url=request.app.state.settings.public_base_url.rstrip("/"),
+        projects=[{"name": p.name, "repo": p.repo_full_name, "url": ingest_url(request, p)} for p in projects],
+    )
+
+
 @router.get("/github", response_class=HTMLResponse)
 async def github_page(
     request: Request,

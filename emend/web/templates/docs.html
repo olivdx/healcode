@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block title %}Docs · Emend{% endblock %}
+{% block crumb %}Docs{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Connect a server</h1>
+  <p class="lede">Send errors from the app you want to watch. Emend groups them, then asks the AI for a fix and opens a pull request.</p>
+</div>
+
+<nav class="doc-toc">
+  <a href="#steps">Steps</a>
+  <a href="#python">Python</a>
+  <a href="#node">Node.js</a>
+  <a href="#http">Other languages (HTTP)</a>
+  <a href="#paths">File paths</a>
+  <a href="#responses">Responses</a>
+</nav>
+
+<section id="steps" class="doc">
+  <h2>1. Steps</h2>
+  <ol>
+    <li>Install the GitHub App on the repository (<a href="/app/github">GitHub</a>), then create a project with <a href="/app/projects/new">+ New project</a>.</li>
+    <li>Copy the <strong>ingest URL</strong> and <strong>ingest key</strong> shown after creating it. The key is shown only once; if you lose it, rotate it from the project page.</li>
+    <li>Put both in the monitored server's environment. Never commit the key.
+<pre>EMEND_INGEST_URL={{ projects[0].url if projects else base_url ~ "/ingest/generic/<project-id>" }}
+EMEND_INGEST_KEY=&lt;ingest key&gt;</pre>
+    </li>
+    <li>Add the reporter for your language (below) and hook it into the app's error handler.</li>
+    <li>Trigger an error. It shows up under the project's <em>Errors</em>, and a fix job starts.</li>
+  </ol>
+  {% if projects %}
+  <h3>Your ingest URLs</h3>
+  <table>
+    <thead><tr><th>Project</th><th>Repository</th><th>Ingest URL</th></tr></thead>
+    <tbody>
+      {% for p in projects %}
+      <tr><td>{{ p.name }}</td><td>{{ p.repo }}</td><td><code>{{ p.url }}</code></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="doc-note">The monitored server must be able to reach <code>{{ base_url }}</code>. If both run in Docker on one machine, <code>localhost</code> means the container itself: use <code>http://host.docker.internal:8000</code> or a shared Docker network, and set <code>PUBLIC_BASE_URL</code> to the address servers use.</p>
+</section>
+
+<section id="python" class="doc">
+  <h2>2. Python</h2>
+  <p>No dependencies. Sends in a background thread with a 5 s timeout, so reporting never slows down or breaks the app.</p>
+<pre>{% raw %}# emend_reporter.py
+import json, os, sys, threading, traceback, urllib.request
+
+EMEND_URL = os.environ["EMEND_INGEST_URL"]
+EMEND_KEY = os.environ["EMEND_INGEST_KEY"]
+
+
+def _post(payload: dict) -> None:
+    req = urllib.request.Request(
+        EMEND_URL,
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={"Authorization": f"Bearer {EMEND_KEY}", "Content-Type": "application/json"},
+    )
+    try:
+        urllib.request.urlopen(req, timeout=5).read()
+    except Exception:
+        pass  # never let error reporting break the app
+
+
+def report_exception(exc: BaseException) -> None:
+    frames = [
+        {
+            "filename": f.filename,
+            "lineno": f.lineno,
+            "function": f.name,
+            "in_app": "site-packages" not in f.filename and "dist-packages" not in f.filename,
+        }
+        for f in traceback.extract_tb(exc.__traceback__)
+    ]
+    payload = {
+        "exception": {"type": type(exc).__name__, "value": str(exc)[:1000]},
+        "stacktrace": frames,  # oldest call first, the line that raised last
+        "environment": os.environ.get("APP_ENV"),
+        "release": os.environ.get("APP_RELEASE"),
+        "raw": "".join(traceback.format_exception(exc))[-8000:],
+    }
+    threading.Thread(target=_post, args=(payload,), daemon=True).start()
+
+
+def install_excepthook() -> None:
+    """Report crashes of scripts and workers."""
+    previous = sys.excepthook
+
+    def hook(exc_type, exc, tb):
+        report_exception(exc)
+        previous(exc_type, exc, tb)
+
+    sys.excepthook = hook{% endraw %}</pre>
+
+  <h3>FastAPI / Starlette</h3>
+<pre>{% raw %}from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from emend_reporter import report_exception
+
+app = FastAPI()
+
+@app.exception_handler(Exception)
+async def emend_handler(request: Request, exc: Exception):
+    report_exception(exc)
+    return JSONResponse({"detail": "Internal Server Error"}, status_code=500){% endraw %}</pre>
+
+  <h3>Flask</h3>
+<pre>{% raw %}from flask import got_request_exception
+from emend_reporter import report_exception
+
+got_request_exception.connect(
+    lambda sender, exception, **kw: report_exception(exception), app, weak=False
+){% endraw %}</pre>
+
+  <h3>Django</h3>
+<pre>{% raw %}# settings.py: add "myapp.middleware.EmendMiddleware" to MIDDLEWARE
+from emend_reporter import report_exception
+
+class EmendMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_exception(self, request, exception):
+        report_exception(exception)
+        return None  # let Django render its normal 500{% endraw %}</pre>
+</section>
+
+<section id="node" class="doc">
+  <h2>3. Node.js</h2>
+  <p>Node 18+ (built-in <code>fetch</code>). Fire and forget with a 5 s timeout.</p>
+<pre>{% raw %}// emend-reporter.js
+const EMEND_URL = process.env.EMEND_INGEST_URL;
+const EMEND_KEY = process.env.EMEND_INGEST_KEY;
+
+function parseStack(stack = "") {
+  return stack
+    .split("\n")
+    .slice(1)
+    .map((line) => {
+      const m = line.match(/at (?:(.+?) \()?(.+?):(\d+):\d+\)?$/);
+      if (!m) return null;
+      const file = m[2].replace(/^file:\/\//, "");
+      return {
+        function: m[1] || null,
+        filename: file,
+        lineno: Number(m[3]),
+        in_app: !file.includes("node_modules") && !file.startsWith("node:"),
+      };
+    })
+    .filter(Boolean)
+    .reverse(); // oldest call first, the line that threw last
+}
+
+function reportError(err) {
+  const e = err instanceof Error ? err : new Error(String(err));
+  const payload = {
+    exception: { type: e.name || "Error", value: String(e.message).slice(0, 1000) },
+    stacktrace: parseStack(e.stack),
+    environment: process.env.NODE_ENV,
+    release: process.env.APP_RELEASE,
+    raw: String(e.stack || e).slice(-8000),
+  };
+  fetch(EMEND_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${EMEND_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => {}); // never let error reporting break the app
+}
+
+process.on("unhandledRejection", (reason) => reportError(reason));
+process.on("uncaughtException", (err) => {
+  reportError(err);
+  setTimeout(() => process.exit(1), 1000); // give the request a moment to leave
+});
+
+module.exports = { reportError };{% endraw %}</pre>
+
+  <h3>Express</h3>
+<pre>{% raw %}const { reportError } = require("./emend-reporter");
+
+// after all routes
+app.use((err, req, res, next) => {
+  reportError(err);
+  next(err);
+});{% endraw %}</pre>
+</section>
+
+<section id="http" class="doc">
+  <h2>4. Other languages (HTTP)</h2>
+  <p>Any language works: send one <code>POST</code> per error.</p>
+  <dl>
+    <dt>URL</dt><dd><code>{{ base_url }}/ingest/generic/&lt;project-id&gt;</code></dd>
+    <dt>Headers</dt><dd><code>Authorization: Bearer &lt;ingest key&gt;</code>, <code>Content-Type: application/json</code></dd>
+    <dt>Max size</dt><dd>256 KB</dd>
+  </dl>
+  <table>
+    <thead><tr><th>Field</th><th>Required</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>exception.type</code></td><td>Yes</td><td>Error class, e.g. <code>ZeroDivisionError</code>.</td></tr>
+      <tr><td><code>exception.value</code></td><td>No</td><td>Error message.</td></tr>
+      <tr><td><code>stacktrace[]</code></td><td>No, but needed for a fix</td><td>Frames ordered oldest call first, the line that raised last. Each has <code>filename</code>, <code>lineno</code>, <code>function</code>, <code>in_app</code> (false for libraries).</td></tr>
+      <tr><td><code>environment</code></td><td>No</td><td>e.g. <code>production</code>.</td></tr>
+      <tr><td><code>release</code></td><td>No</td><td>Version or commit SHA, at most 255 chars.</td></tr>
+      <tr><td><code>fingerprint</code></td><td>No</td><td>Your own grouping key. By default errors are grouped by type and the last 3 in-app frames.</td></tr>
+      <tr><td><code>raw</code></td><td>No</td><td>Full traceback text, extra context for the AI.</td></tr>
+    </tbody>
+  </table>
+<pre>{% raw %}curl -X POST "$EMEND_INGEST_URL" \
+  -H "Authorization: Bearer $EMEND_INGEST_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"exception":{"type":"ZeroDivisionError","value":"division by zero"},
+       "stacktrace":[{"filename":"app/billing.py","lineno":42,"function":"total","in_app":true}],
+       "environment":"production","release":"1.4.2"}'{% endraw %}</pre>
+</section>
+
+<section id="paths" class="doc">
+  <h2>5. File paths</h2>
+  <p>Emend opens <code>filename</code> inside the repository, so it must be a path <strong>relative to the repository root</strong>. Runtimes usually report absolute paths (<code>/app/billing/service.py</code> in a container). Instead of changing the reporter, add a <strong>path mapping</strong> in the project's settings:</p>
+<pre>{% raw %}[{"from": "/app/", "to": ""}]{% endraw %}</pre>
+  <p>With that mapping, <code>/app/billing/service.py</code> becomes <code>billing/service.py</code>. If the code lives in a subfolder of the repo, use e.g. <code>{"from": "/app/", "to": "backend/"}</code>. The first matching prefix wins.</p>
+</section>
+
+<section id="responses" class="doc">
+  <h2>6. Responses</h2>
+  <table>
+    <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>202</code> <code>queued</code></td><td>Error recorded and a fix job started. Body has <code>job_id</code>.</td></tr>
+      <tr><td><code>200</code> <code>skipped</code></td><td>Error recorded, no new job. <code>reason</code>: <code>in_progress</code> (a fix or PR already exists), <code>ignored</code> (marked ignored), <code>cooldown</code> (the last fix failed recently), <code>budget</code> (project's daily job limit reached).</td></tr>
+      <tr><td><code>401</code></td><td>Missing or wrong ingest key.</td></tr>
+      <tr><td><code>404</code></td><td>Unknown project id.</td></tr>
+      <tr><td><code>413</code></td><td>Body over 256 KB: trim <code>raw</code>.</td></tr>
+      <tr><td><code>422</code></td><td>Invalid JSON or missing <code>exception.type</code>.</td></tr>
+      <tr><td><code>503</code></td><td>Queue unavailable. Safe to send again later.</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endblock %}

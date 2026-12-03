@@ -249,3 +249,13 @@ async def test_multiple_cookie_header_fields_cannot_hide_session_from_csrf(ctx):
         "/projects", json=NEW, headers=[("cookie", "x=y"), ("cookie", session)]
     )
     assert r.status_code == 401
+
+
+async def test_docs_page_shows_ingest_urls_to_any_user(ctx):
+    for token in (ctx.admin_session, ctx.member_session):
+        ctx.client.cookies.set(ctx.cookie, token)
+        r = await ctx.client.get("/app/docs")
+        assert r.status_code == 200
+        assert f"/ingest/generic/{ctx.pid}" in r.text
+        assert "report_exception" in r.text and "reportError" in r.text
+        assert 'href="/app/docs"' in r.text
