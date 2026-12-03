@@ -141,3 +141,23 @@ async def test_max_tokens_caps_the_reply(monkeypatch, model, key):
     monkeypatch.setattr(llm_mod, "init_chat_model", lambda m, **kw: seen.append(kw) or Chat())
     await LangChainLLM(model, max_tokens=4096).complete("p")
     assert seen[0][key] == 4096
+
+
+def test_empty_response_explains_the_likely_cause():
+    with pytest.raises(ProposalError, match="empty response"):
+        parse_proposal("  \n")
+
+
+class _APIStatusError(Exception):
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def test_openrouter_in_flight_402_is_transient_but_no_credits_is_not():
+    from emend.fixer.llm import classify_llm_error
+
+    busy = _APIStatusError(402, "Error code: 402 - {'reason': 'in_flight_budget_exhausted'}")
+    assert classify_llm_error(busy).kind == "rate limited"
+    broke = _APIStatusError(402, "Error code: 402 - This request requires more credits")
+    assert classify_llm_error(broke) is None

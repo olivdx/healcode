@@ -36,7 +36,15 @@ def _excerpt(text: str, limit: int = 200) -> str:
     return text[:limit].replace("\n", " ")
 
 
+EMPTY_RESPONSE_REASON = (
+    "model returned an empty response; a reasoning model may have used all "
+    "LLM_MAX_OUTPUT_TOKENS on reasoning (raise it or pick a non-reasoning model)"
+)
+
+
 def parse_proposal(text: str) -> FixProposal:
+    if not text.strip():
+        raise ProposalError(EMPTY_RESPONSE_REASON)
     m = _FENCE_OPEN_RE.search(text)
     try:
         if m:
@@ -198,6 +206,10 @@ def _kind_of(exc: BaseException) -> str | None:
         return OVERLOADED
     if names & _TIMEOUT_NAMES:
         return TIMED_OUT
+    if getattr(exc, "status_code", None) == 402 and _is_in_flight_limit(exc):
+        # OpenRouter: credit is held by requests still running; it frees up shortly.
+        # A plain 402 (out of credits) stays permanent: retrying will not help.
+        return RATE_LIMITED
     for attr in ("status_code", "code", "status"):
         try:
             value = getattr(exc, attr, None)
@@ -209,6 +221,13 @@ def _kind_of(exc: BaseException) -> str | None:
         if kind is not None:
             return kind
     return None
+
+
+def _is_in_flight_limit(exc: BaseException) -> bool:
+    try:
+        return "in_flight" in str(exc)
+    except Exception:
+        return False
 
 
 def _chain(exc: BaseException, limit: int = 10) -> list[BaseException]:
