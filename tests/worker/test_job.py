@@ -1,4 +1,5 @@
 import json
+import logging
 import subprocess
 from types import SimpleNamespace
 
@@ -228,6 +229,43 @@ async def test_function_analyzer_context_is_sent_to_llm(
     assert "### app.py (lines 1-2)" in prompt
     assert "return sum(xs) / 0" in prompt
     assert analyzer.calls[0][1:] == ("app.py", 2)
+
+
+async def test_related_context_is_added_once_and_stats_are_safe(
+    session_factory, make_deps, monkeypatch, caplog
+):
+    from emend.fixer.related import CallSite
+    from emend.fixer import related as related_mod
+    from emend.worker import job as job_mod
+
+    async def direct_to_thread(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(job_mod.asyncio, "to_thread", direct_to_thread)
+    monkeypatch.setattr(job_mod, "RELATED_CONTEXT", "usage")
+    calls = []
+
+    def fake_find(*args, **kwargs):
+        calls.append((args, kwargs))
+        return [CallSite("caller.py", 4, 1, 5, ("value = total(xs)",), "total")]
+
+    monkeypatch.setattr(related_mod, "find_call_sites", fake_find)
+
+    class FakeAnalyzer:
+        def analyze_function_at_line(self, content, path, line):
+            return SimpleNamespace(start_line=1, end_line=2, name="total")
+
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX], function_analyzer=FakeAnalyzer())
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert len(calls) == 1
+    assert "<related_context>" in deps.llm.prompts[0]
+    records = [record.message for record in caplog.records if record.message.startswith("context stats")]
+    assert len(records) == 1
+    assert "related_sites=1" in records[0]
+    assert "caller.py" not in records[0] and "value =" not in records[0]
 
 
 async def test_branch_only_mode_pushes_without_pr(session_factory, make_deps, remote_repo_path):
@@ -941,11 +979,12 @@ async def test_max_context_chars_is_passed_to_build_context(session_factory, mak
     from emend.worker import job as job_mod
 
     seen = []
-    real = job_mod.build_context
+    real = job_mod.build_context_ex
     monkeypatch.setattr(
         job_mod,
-        "build_context",
-        lambda w, f, max_chars=60_000: seen.append(max_chars) or real(w, f, max_chars),
+        "build_context_ex",
+        lambda w, f, analyzer=None, max_chars=60_000: seen.append(max_chars)
+        or real(w, f, analyzer, max_chars),
     )
     job_id, _ = await _seed(session_factory)
     deps = make_deps([GOOD_FIX])

@@ -7,7 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from emend.domain.error_event import Frame
-from emend.fixer.context import build_context, build_context_with_analyzer
+from emend.fixer.context import (
+    ContextPiece,
+    build_context,
+    build_context_ex,
+    build_context_with_analyzer,
+)
 
 
 def _write(root, rel, text):
@@ -125,6 +130,16 @@ def test_context_with_analyzer_uses_exact_function_range(tmp_path):
     assert "line44" not in ctx and "line51" not in ctx
     assert analyzer.calls[0][1:] == ("app.py", 47)
     assert analyzer.calls[0][0] == _lines(200).rstrip("\n")
+
+
+def test_structured_context_records_function_piece(tmp_path):
+    _write(tmp_path, "app.py", _lines(200))
+    analyzer = _FakeAnalyzer(SimpleNamespace(start_line=45, end_line=50, name="target"))
+
+    result = build_context_ex(tmp_path, [Frame(filename="app.py", lineno=47)], analyzer)
+
+    assert result.text.startswith("### app.py (lines 45-50)")
+    assert result.pieces == [ContextPiece("app.py", 45, 50, "function", "target")]
 
 
 @pytest.mark.parametrize(

@@ -188,7 +188,7 @@ async def test_rerun_of_queued_job_runs_normally(monkeypatch, session_factory, t
     assert seen == [jid]
 
 
-async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
+async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path, caplog):
     from cryptography.fernet import Fernet
 
     from emend.config import Settings
@@ -206,12 +206,22 @@ async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
         workspace_root=tmp_path / "ws",
     )
     monkeypatch.setattr(arq_app, "get_settings", lambda: settings)
+    caplog.set_level("INFO", logger="emend.worker.arq_app")
     ctx = {"redis": object()}
     await arq_app.on_startup(ctx)
     try:
         provider = ctx["deps"].provider
         assert isinstance(provider, ConfiguredGitHubProvider)
         assert provider._http is ctx["http"]
+        config_logs = [
+            record.message
+            for record in caplog.records
+            if record.message.startswith("worker config ")
+        ]
+        assert config_logs == [
+            "worker config context_mode=window related_context=off function_analyzer=unavailable"
+        ]
+        assert not any(".py" in message or "=" not in message for message in config_logs)
     finally:
         await arq_app.on_shutdown(ctx)
     assert ctx["http"].is_closed

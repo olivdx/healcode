@@ -8,6 +8,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 CONTEXT_MODE = os.environ.get("CONTEXT_MODE", "window").strip().lower()
+RELATED_CONTEXT = os.environ.get("RELATED_CONTEXT", "off").strip().lower()
 
 
 class Settings(BaseSettings):

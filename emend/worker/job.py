@@ -24,6 +24,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from emend.config import RELATED_CONTEXT
 from emend.db.models import (
     ACTIVE_JOB_STATES,
     ErrorEvent as ErrorEventRow,
@@ -42,7 +43,7 @@ from emend.domain.paths import (
     guarded_path,
     normalize_frame_path,
 )
-from emend.fixer.context import build_context, build_context_with_analyzer
+from emend.fixer.context import build_context_ex
 from emend.fixer.ai_config import LLMConfigError
 from emend.fixer.llm import (
     FixProposal,
@@ -686,17 +687,58 @@ class _JobRun:
         assert self.workspace is not None and self.worktree is not None
         ws, worktree = self.workspace, self.worktree
         if self.deps.function_analyzer is None:
-            context = await asyncio.to_thread(
-                build_context, worktree, event.frames, self.deps.max_context_chars
+            context_result = await asyncio.to_thread(
+                build_context_ex, worktree, event.frames, None, self.deps.max_context_chars
             )
         else:
-            context = await asyncio.to_thread(
-                build_context_with_analyzer,
+            context_result = await asyncio.to_thread(
+                build_context_ex,
                 worktree,
                 event.frames,
                 self.deps.function_analyzer,
                 self.deps.max_context_chars,
             )
+        context = context_result.text
+        related = ""
+        related_sites = 0
+        related_mode = "usage" if RELATED_CONTEXT == "usage" else "off"
+        related_budget = min(15_000, max(0, self.deps.max_context_chars - len(context)))
+        if related_mode == "usage" and related_budget > 0:
+            try:
+                from emend.fixer.related import find_call_sites, render_related
+
+                sites = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        find_call_sites,
+                        ws,
+                        worktree,
+                        context_result.pieces,
+                        5,
+                        2,
+                        related_budget,
+                    ),
+                    timeout=20.0,
+                )
+                related = render_related(sites, related_budget)
+                related_sites = len(sites) if related else 0
+                if not related:
+                    logger.debug("related context empty")
+            except Exception:
+                logger.debug("related context unavailable; continuing without it", exc_info=True)
+        elif related_mode == "usage":
+            logger.debug("related context skipped: no remaining context budget")
+        logger.info(
+            "context stats context_mode=%s related_context=%s frames=%d function=%d "
+            "window=%d related_sites=%d primary_chars=%d related_chars=%d",
+            "function" if self.deps.function_analyzer is not None else "window",
+            related_mode,
+            len(event.frames),
+            sum(piece.kind == "function" for piece in context_result.pieces),
+            sum(piece.kind == "window" for piece in context_result.pieces),
+            related_sites,
+            len(context),
+            len(related),
+        )
         max_attempts = self.project.guardrail("max_attempts")
         max_files = self.project.guardrail("max_files")
         max_diff_lines = self.project.guardrail("max_diff_lines")
@@ -708,7 +750,7 @@ class _JobRun:
             error: str | None = None
             try:
                 text = await self.deps.llm.complete(
-                    build_prompt(event, context, previous_error)
+                    build_prompt(event, context, previous_error, related or None)
                 )
                 proposal = parse_proposal(text)
                 changed = await asyncio.to_thread(

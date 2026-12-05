@@ -54,6 +54,20 @@ def test_commit_nothing_raises(ws):
         ws.commit_all(path, "noop")
 
 
+def test_grep_returns_bounded_literal_tracked_matches(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/grep")
+    matches = ws.grep(path, "sum", max_lines=1)
+    assert matches == [("app.py", 2, "    return sum(xs) / 0")]
+    assert ws.grep(path, "not_present", max_lines=1) == []
+
+
+@pytest.mark.parametrize("identifier", ["", "a-b", "a b", "--all", "a;git status"])
+def test_grep_rejects_non_identifiers(ws, identifier):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/grep-invalid")
+    with pytest.raises(ValueError):
+        ws.grep(path, identifier)
+
+
 def test_auth_header_not_persisted(tmp_path, remote_repo):
     root = tmp_path / "ws"
     w = GitWorkspace(root, remote_repo, "Authorization: Basic SECRETTOKEN")

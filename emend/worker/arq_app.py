@@ -13,7 +13,7 @@ import httpx
 from arq import Retry, create_pool
 from arq.connections import ArqRedis, RedisSettings
 
-from emend.config import CONTEXT_MODE, get_settings
+from emend.config import CONTEXT_MODE, RELATED_CONTEXT, get_settings
 from emend.logging import configure_logging
 from emend.db.session import make_engine, make_session_factory
 from emend.fixer.ai_config import ResolvingLLM
@@ -94,6 +94,12 @@ async def on_startup(ctx: dict[str, Any]) -> None:
             function_analyzer = await asyncio.to_thread(_build_function_analyzer)
         except Exception:
             logger.warning("function context analyzer unavailable; using line windows")
+    logger.info(
+        "worker config context_mode=%s related_context=%s function_analyzer=%s",
+        "function" if function_analyzer is not None else "window",
+        "usage" if RELATED_CONTEXT == "usage" else "off",
+        "ready" if function_analyzer is not None else "unavailable",
+    )
     ctx["deps"] = WorkerDeps(
         session_factory=session_factory,
         # Resolves the GitHub App from the DB (or env) on first use, so setup through
