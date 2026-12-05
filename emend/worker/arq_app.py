@@ -4,6 +4,7 @@ Run the worker with ``arq emend.worker.arq_app.WorkerSettings``.
 """
 
 import asyncio
+import logging
 import os
 from typing import Any
 from uuid import UUID
@@ -12,7 +13,7 @@ import httpx
 from arq import Retry, create_pool
 from arq.connections import ArqRedis, RedisSettings
 
-from emend.config import get_settings
+from emend.config import CONTEXT_MODE, get_settings
 from emend.logging import configure_logging
 from emend.db.session import make_engine, make_session_factory
 from emend.fixer.ai_config import ResolvingLLM
@@ -31,6 +32,7 @@ from emend.worker.job import (
 )
 
 DEFER_S = 30
+logger = logging.getLogger(__name__)
 
 _pool: ArqRedis | None = None
 _pool_lock = asyncio.Lock()
@@ -86,6 +88,12 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     session_factory = make_session_factory(engine)
     ctx["http"] = http
     ctx["engine"] = engine
+    function_analyzer = None
+    if CONTEXT_MODE == "function":
+        try:
+            function_analyzer = await asyncio.to_thread(_build_function_analyzer)
+        except Exception:
+            logger.warning("function context analyzer unavailable; using line windows")
     ctx["deps"] = WorkerDeps(
         session_factory=session_factory,
         # Resolves the GitHub App from the DB (or env) on first use, so setup through
@@ -104,6 +112,17 @@ async def on_startup(ctx: dict[str, Any]) -> None:
         locker=RedisLocker(ctx["redis"]),
         workspace_root=settings.workspace_root,
         max_context_chars=settings.llm_max_context_chars,
+        function_analyzer=function_analyzer,
+    )
+
+
+def _build_function_analyzer():
+    from ai.workflows.config import LanguageConfig, SecurityConfig
+    from ai.workflows.enhanced_parsers import MultiLanguageFunctionAnalyzer
+
+    return MultiLanguageFunctionAnalyzer(
+        SecurityConfig(enable_sandboxing=False),
+        LanguageConfig(),
     )
 
 

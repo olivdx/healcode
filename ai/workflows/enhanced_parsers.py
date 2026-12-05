@@ -6,6 +6,7 @@ with fallback to regex-based parsing.
 """
 
 import ast
+import logging
 import re
 import subprocess
 import tempfile
@@ -23,6 +24,8 @@ from tree_sitter import Language, Parser
 
 from ai.core.error_context_collector import FunctionContext
 from ai.workflows.config import SecurityConfig, LanguageConfig
+
+logger = logging.getLogger(__name__)
 
 class ParseResult(Protocol):
     """Protocol for parse results"""
@@ -763,7 +766,7 @@ class MultiLanguageFunctionAnalyzer:
         
         # Try parsers in order of preference
         parsers:List[tuple[str, TreeSitterParser]] = self._get_parsers_for_language(language)
-        print(parsers)
+        logger.debug("parsers for %s: %s", language, parsers)
         for parser_type, parser in parsers:
             try:
                 result = parser.parse(file_content, file_path)
@@ -772,7 +775,7 @@ class MultiLanguageFunctionAnalyzer:
                     return function_context
                     
             except Exception as e:
-                print(f"Parser {parser_type} failed for {language}: {e}")
+                logger.debug("Parser %s failed for %s: %s", parser_type, language, e)
                 continue
         
         return None
@@ -812,4 +815,4 @@ class MultiLanguageFunctionAnalyzer:
         if self.language_config.fallback_to_regex:
             parsers.append(('regex', RegexParser(language, self.security_config)))
         
-        return parsers 
+        return parsers

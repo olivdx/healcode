@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from typing import Any
 
 from emend.domain.error_event import Frame
 from emend.domain.paths import UnsafePathError, guarded_path, normalize_frame_path
@@ -62,6 +63,64 @@ def build_context(worktree: Path, frames: list[Frame], max_chars: int = 60_000) 
             windows.append((1, min(n, _NO_LINE_HEAD)))
         else:
             ln = min(max(frame.lineno, 1), n)
+            windows.append((max(1, ln - _WINDOW), min(n, ln + _WINDOW)))
+
+    out: list[str] = []
+    total = 0
+    for (rel, lines), windows in per_file.values():  # type: ignore[misc]
+        for a, b in _merge(windows):
+            body = "\n".join(f"{i:>5}| {lines[i - 1]}" for i in range(a, b + 1))
+            block = f"### {rel} (lines {a}-{b})\n{body}\n"
+            sep = 1 if out else 0
+            if total + sep + len(block) > max_chars:
+                return "\n".join(out)
+            out.append(block)
+            total += sep + len(block)
+    return "\n".join(out)
+
+
+def build_context_with_analyzer(
+    worktree: Path,
+    frames: list[Frame],
+    analyzer: Any,
+    max_chars: int = 60_000,
+) -> str:
+    # Frames are ordered outermost -> innermost; deepest first.
+    per_file: dict[str, tuple[list[str], list[tuple[int, int]]]] = {}
+    for frame in reversed(frames):
+        if not frame.in_app:
+            continue
+        loaded = _read_lines(worktree, frame.filename)
+        if loaded is None:
+            continue
+        key = loaded[0]
+        if key not in per_file:
+            per_file[key] = (loaded, [])  # type: ignore[assignment]
+        (rel, lines), windows = per_file[key]  # type: ignore[misc]
+        n = len(lines)
+        if frame.lineno is None:
+            windows.append((1, min(n, _NO_LINE_HEAD)))
+            continue
+
+        ln = min(max(frame.lineno, 1), n)
+        function_range: tuple[int, int] | None = None
+        try:
+            result = analyzer.analyze_function_at_line("\n".join(lines), rel, ln)
+            start = getattr(result, "start_line", None)
+            end = getattr(result, "end_line", None)
+            if (
+                isinstance(start, int)
+                and isinstance(end, int)
+                and 1 <= start <= ln <= end <= n
+                and end - start + 1 <= 150
+            ):
+                function_range = (start, end)
+        except Exception:
+            logger.debug("context: function analyzer failed; using line window", exc_info=True)
+
+        if function_range is not None:
+            windows.append(function_range)
+        else:
             windows.append((max(1, ln - _WINDOW), min(n, ln + _WINDOW)))
 
     out: list[str] = []

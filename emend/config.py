@@ -1,10 +1,13 @@
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import Annotated
 
 from cryptography.fernet import Fernet
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+CONTEXT_MODE = os.environ.get("CONTEXT_MODE", "window").strip().lower()
 
 
 class Settings(BaseSettings):

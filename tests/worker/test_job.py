@@ -1,5 +1,6 @@
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, update
@@ -129,13 +130,14 @@ async def _seed(
 
 @pytest.fixture
 def make_deps(session_factory, remote_repo, tmp_path, fake_git_provider_cls, fake_llm_cls):
-    def _make(responses, fail_open_pr=False, locker=None):
+    def _make(responses, fail_open_pr=False, locker=None, function_analyzer=None):
         return WorkerDeps(
             session_factory=session_factory,
             provider=fake_git_provider_cls(clone_url=remote_repo, fail_open_pr=fail_open_pr),
             llm=fake_llm_cls(responses),
             locker=locker or InMemoryLocker(),
             workspace_root=tmp_path / "ws",
+            function_analyzer=function_analyzer,
         )
 
     return _make
@@ -197,6 +199,35 @@ async def test_happy_path_opens_draft_pr(session_factory, make_deps, remote_repo
     assert not _worktree(deps, job_id).exists()
     # base branch untouched
     assert "max(len(xs)" not in _remote_file(remote_repo_path, "main", "app.py")
+
+
+async def test_function_analyzer_context_is_sent_to_llm(
+    session_factory, make_deps, monkeypatch
+):
+    from emend.worker import job as job_mod
+
+    async def direct_to_thread(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(job_mod.asyncio, "to_thread", direct_to_thread)
+
+    class FakeAnalyzer:
+        def __init__(self):
+            self.calls = []
+
+        def analyze_function_at_line(self, content, path, line):
+            self.calls.append((content, path, line))
+            return SimpleNamespace(start_line=1, end_line=2)
+
+    analyzer = FakeAnalyzer()
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX], function_analyzer=analyzer)
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    prompt = deps.llm.prompts[0]
+    assert "### app.py (lines 1-2)" in prompt
+    assert "return sum(xs) / 0" in prompt
+    assert analyzer.calls[0][1:] == ("app.py", 2)
 
 
 async def test_branch_only_mode_pushes_without_pr(session_factory, make_deps, remote_repo_path):

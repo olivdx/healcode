@@ -42,7 +42,7 @@ from emend.domain.paths import (
     guarded_path,
     normalize_frame_path,
 )
-from emend.fixer.context import build_context
+from emend.fixer.context import build_context, build_context_with_analyzer
 from emend.fixer.ai_config import LLMConfigError
 from emend.fixer.llm import (
     FixProposal,
@@ -181,6 +181,7 @@ class WorkerDeps:
     locker: Locker
     workspace_root: Path
     max_context_chars: int = 60_000
+    function_analyzer: Any | None = None
 
 
 _BRANCH_UNSAFE_RE = re.compile(r"[^0-9A-Za-z_-]")
@@ -684,9 +685,18 @@ class _JobRun:
         """Return (proposal, attempts) on success or the last error message."""
         assert self.workspace is not None and self.worktree is not None
         ws, worktree = self.workspace, self.worktree
-        context = await asyncio.to_thread(
-            build_context, worktree, event.frames, self.deps.max_context_chars
-        )
+        if self.deps.function_analyzer is None:
+            context = await asyncio.to_thread(
+                build_context, worktree, event.frames, self.deps.max_context_chars
+            )
+        else:
+            context = await asyncio.to_thread(
+                build_context_with_analyzer,
+                worktree,
+                event.frames,
+                self.deps.function_analyzer,
+                self.deps.max_context_chars,
+            )
         max_attempts = self.project.guardrail("max_attempts")
         max_files = self.project.guardrail("max_files")
         max_diff_lines = self.project.guardrail("max_diff_lines")
