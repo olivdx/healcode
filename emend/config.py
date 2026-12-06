@@ -9,6 +9,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 CONTEXT_MODE = os.environ.get("CONTEXT_MODE", "window").strip().lower()
 RELATED_CONTEXT = os.environ.get("RELATED_CONTEXT", "off").strip().lower()
+IMPACT_NOTE = os.environ.get("IMPACT_NOTE", "off").strip().lower()
+if IMPACT_NOTE not in {"off", "on"}:
+    raise ValueError("invalid IMPACT_NOTE; valid values: off, on")
 
 
 def related_layers(value: str | None = None) -> frozenset[str]:

@@ -188,15 +188,16 @@ async def test_rerun_of_queued_job_runs_normally(monkeypatch, session_factory, t
     assert seen == [jid]
 
 
-@pytest.mark.parametrize("related,mode,ready,warning", [
-    ("off", "window", False, False),
-    ("usage", "window", False, False),
-    ("deps", "window", False, True),
-    ("class,deps", "function", True, False),
-    ("class", "function", False, True),
+@pytest.mark.parametrize("related,mode,ready,warning,impact", [
+    ("off", "window", False, False, "off"),
+    ("usage", "window", False, False, "off"),
+    ("deps", "window", False, True, "off"),
+    ("class,deps", "function", True, False, "off"),
+    ("class", "function", False, True, "off"),
+    ("off", "window", False, False, "on"),
 ])
 async def test_on_startup_wires_configured_provider(
-    monkeypatch, tmp_path, caplog, related, mode, ready, warning
+    monkeypatch, tmp_path, caplog, related, mode, ready, warning, impact
 ):
     from cryptography.fernet import Fernet
 
@@ -216,6 +217,7 @@ async def test_on_startup_wires_configured_provider(
     )
     monkeypatch.setattr(arq_app, "get_settings", lambda: settings)
     monkeypatch.setattr(arq_app, "RELATED_CONTEXT", related)
+    monkeypatch.setattr(arq_app, "IMPACT_NOTE", impact)
     monkeypatch.setattr(arq_app, "CONTEXT_MODE", mode)
     if ready:
         class Analyzer:
@@ -242,7 +244,7 @@ async def test_on_startup_wires_configured_provider(
         ]
         assert config_logs == [
             f"worker config context_mode={'function' if ready else 'window'} "
-            f"related_context={expected} "
+            f"related_context={expected} impact_note={impact} "
             f"function_analyzer={'ready' if ready else 'unavailable'} "
             f"function_languages={'python' if ready else 'none'}"
         ]
