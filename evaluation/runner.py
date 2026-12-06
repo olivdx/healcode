@@ -167,6 +167,7 @@ def _new_row(item: PlannedRun, options: RunOptions, version: str) -> dict[str, A
         "timeout_s": options.llm_timeout_s, "temperature": "unset",
         "context": {"frames": 0, "function_pieces": 0, "window_pieces": 0,
                     "related_sites": 0, "primary_chars": 0, "related_chars": 0,
+                    "deps": 0, "deps_chars": 0, "class_chars": 0,
                     "context_empty": True},
         "diff": {"files": 0, "lines_added": 0, "lines_removed": 0},
         "matches_ground_truth": None,

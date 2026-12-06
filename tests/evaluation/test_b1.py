@@ -27,7 +27,10 @@ def _output(trace: str, *, message: str = "ZeroDivisionError: division by zero")
 
 
 def test_configuration_registry_is_explicit_data():
-    assert set(CONFIGURATIONS) == {"window", "function", "function+usage"}
+    assert set(CONFIGURATIONS) == {
+        "window", "function", "function+usage", "function+deps",
+        "function+deps+class", "function+usage+deps+class",
+    }
     assert not configuration("window").use_function_locator
     assert configuration("function+usage").use_related_usage
     with pytest.raises(ValueError):

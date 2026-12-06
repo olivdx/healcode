@@ -7,10 +7,16 @@ from evaluation.schema import CaseError, load_case
 
 
 def test_registry_has_explicit_per_run_options():
-    assert set(CONFIGURATIONS) == {"window", "function", "function+usage"}
+    assert set(CONFIGURATIONS) == {
+        "window", "function", "function+usage", "function+deps",
+        "function+deps+class", "function+usage+deps+class",
+    }
     assert not configuration("window").use_function_locator
     assert configuration("function").use_function_locator
     assert configuration("function+usage").use_related_usage
+    assert configuration("function+deps").active_layers == {"deps"}
+    assert configuration("function+deps+class").active_layers == {"deps", "class"}
+    assert configuration("function+usage+deps+class").active_layers == {"usage", "deps", "class"}
 
 
 def test_url_case_requires_pinned_commit(tmp_path):

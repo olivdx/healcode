@@ -10,6 +10,7 @@ import pytest
 
 from emend.db.models import ErrorEvent as EventRow, ErrorGroup, GroupStatus, Project
 from emend.db.models import GUARDRAIL_DEFAULTS
+from emend.analysis.functions import FunctionLocator
 from emend.domain.error_event import ErrorEvent, Frame
 from emend.fixer.llm import LLMTemporarilyUnavailable
 from emend.worker.job import _JobRun
@@ -60,8 +61,11 @@ def _worktree(path: Path):
     return RecordingWorkspace(path)
 
 
-async def _production(path: Path, responses):
+async def _production(path: Path, responses, *, event=EVENT, source=None, function=False):
     ws = _worktree(path)
+    if source is not None:
+        (path / "app.py").write_text(source)
+        (path / "helper.py").write_text("def helper(x):\n    return x + 1\n")
     llm = ScriptedLLM(responses)
     run = _JobRun.__new__(_JobRun)
     run.job_id = uuid4()
@@ -69,7 +73,8 @@ async def _production(path: Path, responses):
     run.worktree = path
     run.project = SimpleNamespace(guardrail=lambda key: {
         "max_attempts": 3, "max_files": 10, "max_diff_lines": 200}[key])
-    run.deps = SimpleNamespace(llm=llm, function_analyzer=None, max_context_chars=60_000)
+    run.deps = SimpleNamespace(llm=llm, function_analyzer=FunctionLocator() if function else None,
+                               max_context_chars=60_000)
     records = []
 
     async def history():
@@ -82,21 +87,24 @@ async def _production(path: Path, responses):
     run._record_attempt = record
     for _ in range(5):
         try:
-            await run._patch_loop(EVENT)
+            await run._patch_loop(event)
             break
         except LLMTemporarilyUnavailable:
             continue
     return llm.prompts, ws.resets, len(records)
 
 
-async def _mirror(path: Path, responses):
+async def _mirror(path: Path, responses, *, event=EVENT, source=None, config_name="window"):
     ws = _worktree(path)
+    if source is not None:
+        (path / "app.py").write_text(source)
+        (path / "helper.py").write_text("def helper(x):\n    return x + 1\n")
     llm = ScriptedLLM(responses)
 
     async def no_wait(_seconds):
         return None
 
-    result = await run_patch_loop(ws, path, EVENT, llm, configuration("window"),
+    result = await run_patch_loop(ws, path, event, llm, configuration(config_name),
                                   LoopOptions(), sleep=no_wait)
     return llm.prompts, ws.resets, result.attempts_recorded
 
@@ -116,6 +124,33 @@ async def test_prompt_reset_and_attempt_drift(tmp_path, responses):
     production = await _production(tmp_path / "production", responses)
     mirror = await _mirror(tmp_path / "mirror", responses)
     assert mirror == production
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("switch,config_name", [
+    ("deps,class", "function+deps+class"),
+    ("usage,deps,class", "function+usage+deps+class"),
+])
+async def test_dependency_layers_match_production_prompt_sequence(
+    tmp_path, monkeypatch, switch, config_name
+):
+    from emend.worker import job as job_module
+
+    monkeypatch.setattr(job_module, "RELATED_CONTEXT", switch)
+    source = ("from helper import helper\nclass Box:\n"
+              "    def value(self):\n        return helper(1 / 0)\n")
+    event = ErrorEvent(exception_type="ZeroDivisionError", exception_value="division by zero",
+                       frames=[Frame(filename="app.py", lineno=4, function="value")])
+    responses = [{"text": "not json"}] * 3
+    production = await _production(tmp_path / "production", responses, event=event,
+                                   source=source, function=True)
+    mirror = await _mirror(tmp_path / "mirror", responses, event=event,
+                           source=source, config_name=config_name)
+    assert mirror == production
+    assert len(production[0]) == 3
+    assert "<dependency_context>" in production[0][0]
+    assert "definition: helper" in production[0][0]
+    assert "definition: Box" in production[0][0]
 
 
 @pytest.mark.asyncio

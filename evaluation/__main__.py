@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from evaluation.build_case import build_case
+from evaluation.configurations import CONFIGURATIONS
 from evaluation.prepare import load_prepared, prepare_case
 from evaluation.loop import LoopOptions
 from evaluation.report import write_report
@@ -33,7 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("cases", nargs="+", type=Path)
     run.add_argument("--output", type=Path, default=Path("results.jsonl"))
     run.add_argument("--llm", help="env, or fake:<JSON file>")
-    run.add_argument("--configs", default="window,function,function+usage")
+    run.add_argument("--configs", default="window,function,function+usage",
+                     help="comma-separated configurations: " + ", ".join(CONFIGURATIONS))
     run.add_argument("--repeats", type=int, default=3)
     run.add_argument("--workers", type=int, default=1)
     run.add_argument("--seed", type=int, default=0)

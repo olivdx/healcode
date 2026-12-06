@@ -1,8 +1,9 @@
 """Offline mirror of the production patch loop.
 
 Deliberate differences: no DB or JobAttempt rows, no push/PR, offline deferral
-waits are injectable, and metadata is returned for scoring. Retry, feedback,
-context and edit behavior mirror job.py::_JobRun._patch_loop (lines 687-806),
+waits are injectable, context layers are per-run data rather than an environment
+constant, and metadata is returned for scoring. Retry, feedback, dependency
+context and edit behavior mirror job.py::_JobRun._patch_loop (from line 687),
 while transient deferral mirrors _JobRun.execute/_defer (lines 513-562).
 """
 
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from emend.domain.error_event import ErrorEvent, Frame
+from emend.analysis.deps import build_dependency_context
 from emend.domain.paths import UnsafePathError, apply_path_mappings, guarded_path, normalize_frame_path
 from emend.db.models import GUARDRAIL_DEFAULTS
 from emend.fixer.context import build_context_ex
@@ -31,7 +33,7 @@ from evaluation.configurations import ContextConfiguration
 
 # Whitespace-normalized source of _JobRun._patch_loop at B2 implementation time.
 # Refresh only after comparing this mirror with production; see the tool below.
-PRODUCTION_PATCH_LOOP_SHA256 = "d85d4afd7301435e0787a8c4e7b6ffecc0d5951fd5ee205ba2859d6f98d2107e"
+PRODUCTION_PATCH_LOOP_SHA256 = "35e8f29948cc1e44df855b04c38d01d510be5d6844b1205f1f034d212d374147"
 
 
 def select_frames(event: ErrorEvent, worktree: Path,
@@ -129,8 +131,9 @@ async def run_patch_loop(
     context = context_result.text
     related = ""
     related_sites = 0
+    layers = config.active_layers
     related_budget = min(15_000, max(0, options.max_context_chars - len(context)))
-    if config.use_related_usage and related_budget > 0:
+    if "usage" in layers and related_budget > 0:
         try:
             sites = await asyncio.wait_for(
                 asyncio.to_thread(find_call_sites, workspace, worktree,
@@ -140,6 +143,29 @@ async def run_patch_loop(
             related_sites = len(sites) if related else 0
         except Exception:
             pass  # Production continues without related context, including timeout.
+    dependencies = ""
+    deps_count = deps_chars = class_chars = 0
+    dependency_budget = min(
+        10_000, options.max_context_chars // 5,
+        max(0, options.max_context_chars - len(context) - len(related)),
+    )
+    if layers.intersection({"deps", "class"}) and dependency_budget > 0 and any(
+        piece.kind == "function" for piece in context_result.pieces
+    ):
+        try:
+            dependency_result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    build_dependency_context, worktree, context_result.pieces,
+                    layers, dependency_budget,
+                ),
+                timeout=20.0,
+            )
+            dependencies = dependency_result.text
+            deps_count = dependency_result.deps
+            deps_chars = dependency_result.deps_chars
+            class_chars = dependency_result.class_chars
+        except Exception:
+            pass  # Production continues without dependency context, including timeout.
     result.context_stats = {
         "frames": len(event.frames),
         "function_pieces": sum(p.kind == "function" for p in context_result.pieces),
@@ -147,6 +173,9 @@ async def run_patch_loop(
         "related_sites": related_sites,
         "primary_chars": len(context),
         "related_chars": len(related),
+        "deps": deps_count,
+        "deps_chars": deps_chars,
+        "class_chars": class_chars,
         "context_empty": not bool(context),
     }
     previous_error: str | None = None
@@ -164,7 +193,8 @@ async def run_patch_loop(
         try:
             result.llm_calls += 1
             llm_result = await llm_complete_with_info(
-                llm, build_prompt(event, context, previous_error, related or None)
+                llm, build_prompt(event, context, previous_error, related or None,
+                                  dependencies or None)
             )
             consecutive_deferrals = 0
             if not llm_result.text.strip():
