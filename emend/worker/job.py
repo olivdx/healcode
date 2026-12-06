@@ -48,9 +48,11 @@ from emend.fixer.ai_config import LLMConfigError
 from emend.fixer.llm import (
     FixProposal,
     LLMClient,
+    LLMEmptyResponse,
     LLMTemporarilyUnavailable,
     ProposalError,
     build_prompt,
+    llm_complete_with_info,
     parse_proposal,
 )
 from emend.fixer.patch import PatchError, apply_edits
@@ -749,10 +751,43 @@ class _JobRun:
             diff: str | None = None
             error: str | None = None
             try:
-                text = await self.deps.llm.complete(
-                    build_prompt(event, context, previous_error, related or None)
-                )
-                proposal = parse_proposal(text)
+                result = None
+                call_start = time.monotonic()
+                try:
+                    result = await llm_complete_with_info(
+                        self.deps.llm,
+                        build_prompt(event, context, previous_error, related or None),
+                    )
+                finally:
+                    def safe_number(value):
+                        return (
+                            value if isinstance(value, int) and not isinstance(value, bool)
+                            and value >= 0 else "-"
+                        )
+
+                    model = result.model if result is not None else None
+                    model = re.sub(r"[^A-Za-z0-9_.:/-]", "", model)[:96] if isinstance(model, str) else ""
+                    finish = result.finish_reason if result is not None else None
+                    finish = re.sub(r"[^A-Za-z0-9_.-]", "", finish)[:32] if isinstance(finish, str) else ""
+                    max_output = result.max_output_tokens if result else None
+                    if max_output is None:
+                        try:
+                            max_output = getattr(self.deps.llm, "max_output_tokens", None)
+                        except Exception:
+                            max_output = None
+                    logger.info(
+                        "llm job=%s attempt=%d model=%s finish_reason=%s in=%s out=%s "
+                        "reasoning=%s max_out=%s ms=%s",
+                        self.job_id, n, model or "-", finish or "-",
+                        safe_number(result.input_tokens if result else None),
+                        safe_number(result.output_tokens if result else None),
+                        safe_number(result.reasoning_tokens if result else None),
+                        safe_number(max_output),
+                        safe_number(result.latency_ms if result else int((time.monotonic() - call_start) * 1000)),
+                    )
+                if not result.text.strip():
+                    raise LLMEmptyResponse(result)
+                proposal = parse_proposal(result.text)
                 changed = await asyncio.to_thread(
                     apply_edits, worktree, proposal.edits, max_files, max_diff_lines
                 )

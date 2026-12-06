@@ -1,6 +1,8 @@
 import json
 import logging
+import re
 import subprocess
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -327,6 +329,101 @@ async def test_garbage_llm_output_counts_as_failed_attempt(session_factory, make
     assert attempts[0].patch_diff is None
     assert "not valid JSON" in attempts[0].error
     assert "not valid JSON" in deps.llm.prompts[1]
+
+
+@pytest.mark.parametrize("model,metadata,usage,reason", [
+    ("openai:gpt-4o", {"finish_reason": "length", "token_usage": {
+        "prompt_tokens": 20, "completion_tokens": 4096,
+        "completion_tokens_details": {"reasoning_tokens": 4096},
+    }}, None, "length"),
+    ("google_genai:gemini", {"finish_reason": "MAX_TOKENS"}, {
+        "input_tokens": 20, "output_tokens": 4096,
+        "output_token_details": {"reasoning": 4096},
+    }, "max_tokens"),
+    ("anthropic:claude", {"stop_reason": "end_turn", "usage": {
+        "input_tokens": 20, "output_tokens": 4096,
+    }}, None, "end_turn"),
+])
+async def test_llm_telemetry_log_and_empty_attempt(
+    tmp_path, monkeypatch, caplog, model, metadata, usage, reason
+):
+    from emend.fixer import llm as llm_mod
+    from emend.fixer.llm import EMPTY_RESPONSE_REASON, LangChainLLM
+    from emend.worker import job as job_mod
+
+    async def direct_to_thread(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(job_mod.asyncio, "to_thread", direct_to_thread)
+
+    class Chat:
+        def __init__(self):
+            self.calls = 0
+
+        async def ainvoke(self, prompt):
+            self.calls += 1
+            return SimpleNamespace(
+                content="" if self.calls == 1 else GOOD_FIX,
+                response_metadata=metadata,
+                usage_metadata=usage,
+            )
+
+    chat = Chat()
+    monkeypatch.setattr(llm_mod, "init_chat_model", lambda *a, **kw: chat)
+    (tmp_path / "app.py").write_text("def total(xs):\n    return sum(xs) / 0\n")
+    job_id = uuid.uuid4()
+    resets = []
+    attempts = []
+    run = job_mod._JobRun.__new__(job_mod._JobRun)
+    run.job_id = job_id
+    run.worktree = tmp_path
+    run.workspace = SimpleNamespace(
+        reset=lambda worktree: resets.append(worktree), diff=lambda worktree: ""
+    )
+    run.project = SimpleNamespace(guardrail=lambda key: {
+        "max_attempts": 2, "max_files": 5, "max_diff_lines": 200
+    }[key])
+    run.deps = SimpleNamespace(
+        llm=LangChainLLM(model, max_tokens=4096),
+        function_analyzer=None,
+        max_context_chars=60_000,
+    )
+
+    async def attempt_history():
+        return 0, None
+
+    async def record_attempt(n, proposal, diff, error):
+        attempts.append((n, proposal, diff, error))
+
+    run._attempt_history = attempt_history
+    run._record_attempt = record_attempt
+    monkeypatch.setattr(job_mod, "apply_edits", lambda *args: [])
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+
+    event = ErrorEvent(
+        exception_type="ZeroDivisionError", exception_value="division by zero",
+        frames=[Frame(filename="app.py", lineno=2, function="total")],
+    )
+    result = await run._patch_loop(event)
+    assert isinstance(result, tuple) and result[1] == 2
+    assert len(attempts) == 2 and attempts[0][3].startswith(EMPTY_RESPONSE_REASON)
+    assert "output_tokens=4096" in attempts[0][3]
+    assert "max_output_tokens=4096" in attempts[0][3]
+    assert ("raise LLM_MAX_OUTPUT_TOKENS" in attempts[0][3]) == (reason != "end_turn")
+    assert resets == [tmp_path] and attempts[1][3] is None
+    logs = [r.message for r in caplog.records if r.message.startswith("llm job=")]
+    assert len(logs) == 2
+    assert logs[0].startswith(f"llm job={job_id} attempt=1 model={model} finish_reason={reason} ")
+    assert " in=20 out=4096 reasoning=" in logs[0]
+    assert " max_out=4096 ms=" in logs[0]
+    for attempt, line in enumerate(logs, 1):
+        assert re.fullmatch(
+            rf"llm job={job_id} attempt={attempt} model={re.escape(model)} "
+            rf"finish_reason={reason} in=20 out=4096 "
+            rf"reasoning={'-' if reason == 'end_turn' else 4096} max_out=4096 ms=\d+",
+            line,
+        )
+    assert not any("### app.py" in log or "division by zero" in log or GOOD_FIX in log for log in logs)
 
 
 async def test_syntax_error_triggers_retry(session_factory, make_deps, remote_repo_path):
