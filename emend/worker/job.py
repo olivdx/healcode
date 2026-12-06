@@ -753,8 +753,8 @@ class _JobRun:
                 deps_count = dependency_result.deps
                 deps_chars = dependency_result.deps_chars
                 class_chars = dependency_result.class_chars
-            except Exception:
-                logger.debug("dependency context unavailable; continuing without it", exc_info=True)
+            except Exception as exc:
+                logger.debug("dependency context unavailable: %s", type(exc).__name__)
         logger.info(
             "context stats context_mode=%s related_context=%s frames=%d function=%d "
             "window=%d related_sites=%d primary_chars=%d related_chars=%d "

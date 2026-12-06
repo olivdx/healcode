@@ -38,9 +38,17 @@ def _python_function(tree: ast.AST, piece: ContextPiece):
 
 def _python_uses(node: ast.AST) -> list[tuple[str, str | None]]:
     uses: list[tuple[int, int, str, str | None]] = []
+    parents = {child: parent for parent in ast.walk(node) for child in ast.iter_child_nodes(parent)}
     for child in ast.walk(node):
-        if isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name):
-            uses.append((child.lineno, child.col_offset, child.value.id, child.attr))
+        if isinstance(child, ast.Attribute):
+            parent = parents.get(child)
+            if isinstance(parent, ast.Attribute) and parent.value is child:
+                continue
+            base = child
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            if isinstance(base, ast.Name):
+                uses.append((child.lineno, child.col_offset, base.id, child.attr))
         elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load):
             uses.append((child.lineno, child.col_offset, child.id, None))
     uses.sort(key=lambda item: (item[0], item[1], item[3] is None))

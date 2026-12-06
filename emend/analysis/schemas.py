@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import io
+import tokenize
 from dataclasses import dataclass
 
 from emend.analysis.functions import load_languages
@@ -43,6 +45,24 @@ def _doc_line(node: ast.AST) -> int | None:
     return None
 
 
+def _trim_python_inline_header(line: str) -> str:
+    depth = 0
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(line).readline)
+        for token in tokens:
+            if token.type != tokenize.OP:
+                continue
+            if token.string in "([{":
+                depth += 1
+            elif token.string in ")]}":
+                depth -= 1
+            elif token.string == ":" and depth == 0:
+                return line[:token.end[1]]
+    except tokenize.TokenError:
+        pass
+    return line
+
+
 def _python_definition(node: ast.AST, lines: list[str], *, class_skeleton: bool = True) -> Definition:
     start = _start(node)
     end = node.end_lineno or node.lineno
@@ -61,7 +81,12 @@ def _python_definition(node: ast.AST, lines: list[str], *, class_skeleton: bool 
     elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         selected.append(None)
     selected = selected[:60]
-    return Definition(node.name, start, end, _numbered(lines, selected),
+    rendered_lines = list(lines)
+    for child in getattr(node, "body", []):
+        if child.lineno == node.lineno:
+            rendered_lines[node.lineno - 1] = _trim_python_inline_header(lines[node.lineno - 1])
+            break
+    return Definition(node.name, start, end, _numbered(rendered_lines, selected),
                       "class" if isinstance(node, ast.ClassDef) else "function")
 
 
@@ -118,11 +143,16 @@ def _js_definition(node, source: str, data: bytes) -> Definition | None:
         numbers.append(None)
     numbers = numbers[:60]
     if node.type in {"function_declaration", "generator_function_declaration",
-                     "lexical_declaration", "variable_declaration"} and numbers:
-        header_line = next((number for number in numbers if number is not None and
-                            "{" in lines[number - 1]), None)
-        if header_line is not None:
-            lines[header_line - 1] = lines[header_line - 1].split("{", 1)[0] + "{"
+                     "lexical_declaration", "variable_declaration", "class_declaration"} and numbers:
+        for number in numbers:
+            if number is None:
+                continue
+            line = lines[number - 1]
+            if node.type in {"lexical_declaration", "variable_declaration"} and "=>" in line:
+                before, after = line.split("=>", 1)
+                lines[number - 1] = before + "=>" + (" {" if "{" in after else "")
+            elif "{" in line:
+                lines[number - 1] = line.split("{", 1)[0] + "{"
     return Definition(name, start, end, _numbered(lines, numbers),
                       "class" if is_class else "function")
 

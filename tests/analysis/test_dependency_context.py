@@ -30,7 +30,8 @@ def test_python_imports_absolute_relative_alias_src_submodule_and_reexport(tmp_p
     _write(tmp_path, "pkg/inner/__init__.py", "")
     _write(tmp_path, "pkg/inner/mod.py", "from ..impl import exported as e\n")
     source = ("from pkg import sub, exported as x\nfrom tools import tool as t\n"
-              "import pkg.impl as module\nimport json\nfrom absent import nope\n")
+              "import pkg.impl as module\nimport json\nfrom absent import nope\n"
+              "from pkg import missing\nfrom pkg.impl import missing_too\n")
     bindings = import_bindings(tmp_path, "app.py", source)
     mapped = {b.local_name: (b.target_rel_path, b.symbol) for b in bindings}
     assert mapped == {
@@ -59,6 +60,13 @@ def test_python_schemas_preserve_line_numbers_and_omit_bodies():
     assert "      ..." in rendered
 
 
+def test_inline_function_bodies_are_not_rendered():
+    source = "def short(x: int) -> int: return x + 1\n"
+    rendered = render_definition("short.py", extract_definitions(source, "python")[0])
+    assert "def short(x: int) -> int:" in rendered
+    assert "return x + 1" not in rendered
+
+
 def test_python_deps_used_names_same_file_class_and_budget(tmp_path):
     _write(tmp_path, "helper.py", "def add(x: int) -> int:\n    return x + 1\n")
     _write(tmp_path, "app.py", "from helper import add\n\ndef local(x):\n    return x * 2\n\n"
@@ -75,6 +83,11 @@ def test_python_deps_used_names_same_file_class_and_budget(tmp_path):
     assert build_dependency_context(tmp_path, [piece], {"deps", "class"}, 10).text == ""
     assert build_dependency_context(tmp_path, [ContextPiece("app.py", 8, 9, "window", "run")],
                                     {"deps", "class"}, 10_000).text == ""
+    only_deps = build_dependency_context(tmp_path, [piece], {"deps"}, 10_000)
+    first = only_deps.text.split("\n### ", 1)[0]
+    bounded = build_dependency_context(tmp_path, [piece], {"deps"}, len(first))
+    assert bounded.deps == 1 and bounded.text == first
+    assert build_dependency_context(tmp_path, [piece], {"deps"}, len(first)) == bounded
 
 
 def test_dependency_source_safety_and_bad_syntax(tmp_path):
@@ -119,3 +132,32 @@ def test_js_imports_and_schemas(tmp_path):
                                       "type Maybe = string | null;\n"
                                       "enum Kind { One, Two }\n", "typescript")
     assert {d.name for d in definitions} == {"Thing", "Maybe", "Kind"}
+
+
+def test_js_require_extensions_index_and_class_skeleton(tmp_path):
+    pytest.importorskip("tree_sitter")
+    for rel in ("alpha.tsx", "beta.jsx", "gamma.mjs", "delta.cjs", "epsilon.mts",
+                "zeta.cts", "folder/index.ts"):
+        _write(tmp_path, rel, "export function value() { return 1; }\n")
+    source = ("const alpha = require('./alpha');\n"
+              "import { value as beta } from './beta';\n"
+              "import { value as gamma } from './gamma';\n"
+              "import { value as delta } from './delta';\n"
+              "import { value as epsilon } from './epsilon';\n"
+              "import { value as zeta } from './zeta';\n"
+              "import { value as folder } from './folder';\n")
+    mapped = {b.local_name: b.target_rel_path
+              for b in import_bindings(tmp_path, "app.ts", source)}
+    assert mapped == {"alpha": "alpha.tsx", "beta": "beta.jsx", "gamma": "gamma.mjs",
+                      "delta": "delta.cjs", "epsilon": "epsilon.mts", "zeta": "zeta.cts",
+                      "folder": "folder/index.ts"}
+    ts = ("export class Box {\n  value: number = 1;\n"
+          "  constructor(x: number) { this.value = x; }\n"
+          "  run(): number { return this.value; }\n}\n"
+          "export const arrow = (x: number) => x + 1;\n")
+    definitions = {d.name: d for d in extract_definitions(ts, "typescript")}
+    rendered = render_definition("box.ts", definitions["Box"])
+    assert "value: number" in rendered and "constructor(x: number)" in rendered
+    assert "run(): number" in rendered
+    assert "this.value = x" not in rendered and "return this.value" not in rendered
+    assert "x + 1" not in render_definition("box.ts", definitions["arrow"])

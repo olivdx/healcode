@@ -109,9 +109,34 @@ def _reexport(worktree: Path, init_rel: str, symbol: str,
             if (alias.asname or alias.name) != symbol:
                 continue
             target = _resolve_py(worktree, init_rel, node.module or "", node.level)
-            if target is not None:
+            if target is not None and _module_defines(worktree, target, alias.name, parsed_file):
                 return target, alias.name
     return None
+
+
+def _module_defines(worktree: Path, rel: str, symbol: str,
+                    parsed_file: Callable[[str], object | None] | None = None) -> bool:
+    if parsed_file is None:
+        source = read_source(worktree, rel)
+        if source is None:
+            return False
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return False
+    else:
+        tree = parsed_file(rel)
+        if not isinstance(tree, ast.Module):
+            return False
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == symbol:
+                return True
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(target, ast.Name) and target.id == symbol for target in targets):
+                return True
+    return False
 
 
 def _python_imports(worktree: Path, rel: str, source: str, tree=None,
@@ -143,7 +168,12 @@ def _python_imports(worktree: Path, rel: str, source: str, tree=None,
                 elif base:
                     exported = (_reexport(worktree, base, alias.name, parsed_file)
                                 if base.endswith("/__init__.py") else None)
-                    target, symbol = exported if exported else (base, alias.name)
+                    if exported:
+                        target, symbol = exported
+                    elif _module_defines(worktree, base, alias.name, parsed_file):
+                        target, symbol = base, alias.name
+                    else:
+                        continue
                     result.append(ImportBinding(alias.asname or alias.name, target, symbol, "symbol"))
     return result
 

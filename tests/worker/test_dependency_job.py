@@ -73,6 +73,11 @@ async def test_dependency_job_adds_context_and_count_only_log(tmp_path, monkeypa
     assert len(stats) == 1
     assert "deps=1" in stats[0] and "class_chars=" in stats[0]
     assert "helper.py" not in stats[0] and "Box" not in stats[0]
+    assert {item.split("=", 1)[0] for item in stats[0].split()[2:]} == {
+        "context_mode", "related_context", "frames", "function", "window",
+        "related_sites", "primary_chars", "related_chars", "deps",
+        "deps_chars", "class_chars",
+    }
 
 
 @pytest.mark.asyncio
@@ -96,6 +101,23 @@ async def test_dependency_job_off_skips_analysis_and_failure_is_isolated(tmp_pat
     run, llm, _ = make_run(tmp_path)
     await run._patch_loop(event)
     assert calls == [1]
+    assert "<dependency_context>" not in llm.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_dependency_job_timeout_still_calls_llm(tmp_path, monkeypatch):
+    event = _source(tmp_path)
+    monkeypatch.setattr(job_mod, "RELATED_CONTEXT", "deps")
+
+    async def timed_out(awaitable, *, timeout):
+        assert timeout == 20.0
+        awaitable.close()
+        raise TimeoutError("dependency step timed out")
+
+    monkeypatch.setattr(job_mod.asyncio, "wait_for", timed_out)
+    run, llm, _ = make_run(tmp_path)
+    await run._patch_loop(event)
+    assert len(llm.prompts) == 1
     assert "<dependency_context>" not in llm.prompts[0]
 
 
