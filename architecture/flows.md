@@ -62,15 +62,31 @@ sequenceDiagram
     W->>W: Fetch mirror, add worktree from origin/{base_branch}
     W->>W: Map frames to repo files (in-app, existing, allowed)
     loop up to max_attempts
-        W->>W: Build context (±40 lines per frame, ≤60k chars)
+        W->>W: Build primary context (line window or enclosing function)
+        opt usage layer enabled with remaining budget
+            W->>W: Find bounded call sites with git grep (20s limit)
+        end
+        opt deps or class layer enabled with remaining budget
+            W->>W: Extract guarded definitions and class outline (20s limit)
+        end
         W->>LLM: Prompt → JSON {root_cause, summary, edits[]}
         W->>W: Apply edits (guarded paths, limits) + syntax check
         Note over W: Invalid output, patch or syntax error → reset worktree, retry with the error as feedback
     end
     W->>GH: Push emend/err-{id}-{job}
-    W->>GH: Open draft PR + label emend:unverified
-    W->>DB: Job PR_OPENED, group pr_open
+    alt PR mode
+        opt impact note enabled
+            W->>LLM: Ask for impact and risk note from final successful diff (60s limit)
+            Note over W: Invalid or unavailable note is skipped
+        end
+        W->>GH: Open draft PR + label emend:unverified
+        W->>DB: Job PR_OPENED, group pr_open
+    else branch_only mode
+        W->>DB: Job BRANCH_PUSHED, group branch_pushed
+    end
 ```
+
+Primary context uses ±40 lines around a mapped frame by default. With `CONTEXT_MODE=function`, it uses the enclosing function when found and at most 150 lines long; otherwise that frame uses a line window. The primary budget defaults to 60,000 characters (`LLM_MAX_CONTEXT_CHARS`). Optional `usage` call-site context uses up to `min(15,000, remaining)` characters (at most five sites, two per file). Optional `deps` and `class` context together use up to `min(10,000, primary budget / 5, remaining after primary and usage)` characters; dependency extraction includes at most eight definitions. The usage and dependency steps each have a 20-second limit. Their exceptions and timeouts produce no extra context and do not defer or fail the job. The optional impact step runs only for PR mode after a successful patch; its errors or 60-second timeout omit the note without changing attempts, deferral or PR creation. Primary-context failures do not have this blanket isolation. See [context and analysis layers](analysis.md).
 
 ### Ingest rules
 

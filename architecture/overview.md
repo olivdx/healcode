@@ -5,7 +5,7 @@
 | Component | Process | Responsibility |
 |---|---|---|
 | **API + admin UI** | `uvicorn emend.api.app:create_app --factory` | JSON API, error ingest, GitHub App setup and login, server-rendered admin UI under `/app`. |
-| **Fix worker** | `arq emend.worker.arq_app.WorkerSettings` | Runs fix jobs: checkout, context, LLM, patch, syntax check, push, pull request. |
+| **Fix worker** | `arq emend.worker.arq_app.WorkerSettings` | Runs fix jobs: checkout, bounded context and optional analysis, LLM, patch, syntax check, push, draft pull request. |
 | **Postgres** | `postgres:16` | Projects, error groups/events, jobs/attempts, users, GitHub App config and installations. |
 | **Redis** | `redis:7` | arq job queue, per-project job lock. |
 | **Git store** | worker volume `var/workspaces` | One bare mirror per repository, one worktree per running job. |
@@ -26,6 +26,7 @@ flowchart TB
     subgraph worker["Worker process (emend.worker)"]
         JOB[run_fix_job]
         FIXER[Context, prompt, patch, syntax<br/>emend.fixer]
+        ANALYSIS[Function and dependency analysis<br/>emend.analysis]
         GITOPS[GitWorkspace<br/>emend.gitops.workspace]
     end
 
@@ -35,6 +36,7 @@ flowchart TB
     INGEST -->|enqueue job id| REDIS[(Redis)]
     REDIS --> JOB
     JOB --> FIXER --> LLMC
+    JOB --> ANALYSIS
     JOB --> GITOPS
     JOB --> PROVIDER
     SETUP --> PROVIDER
@@ -54,7 +56,8 @@ flowchart TB
 | Git | `git` CLI via subprocess (no GitPython) |
 | GitHub | GitHub App (REST via httpx) |
 | LLM | LangChain `init_chat_model` with `provider:model` strings |
-| Syntax checking | Python `ast`; tree-sitter for JavaScript, TypeScript, TSX |
+| Static parsing | Python `ast` and tree-sitter for JavaScript, TypeScript and TSX: syntax checks, function location and definition extraction |
+| Call-site search | `git grep` on tracked files, followed by guarded reads of selected lines |
 | Secrets at rest | Fernet (`cryptography`) |
 
 ## Code layout
@@ -62,9 +65,11 @@ flowchart TB
 ```
 emend/
   api/          create_app, JSON routes for projects, jobs, error actions
+  analysis/     function locator, import resolution, dependency and class definitions
   auth/         GitHub login (OAuth via the GitHub App), session JWT, role checks
   db/           ORM models, sessions, UtcDateTime
-  domain/       ErrorEvent model, fingerprinting, path normalization and guards
+  domain/       ErrorEvent, fingerprinting, path guards, PR text safety
+    text_safety.py  impact-note and PR-field sanitizers
   fixer/        context builder, prompt, LLM client, patch application, syntax check
   github_app/   App config storage, manifest setup flow, installations, runtime provider
   gitops/       bare mirror + worktree management, GitHub REST provider
@@ -74,7 +79,8 @@ emend/
   config.py     Settings (environment variables)
   secrets.py    SecretBox (Fernet)
 migrations/     Alembic revisions
+evaluation/     offline patch-loop evaluation; not imported by emend/
 tests/          pytest suite (unit, integration with real git, end-to-end)
 ```
 
-The `ai/`, `editor/` and `indexer/` packages are legacy modules kept for possible reuse; the v2 pipeline does not import them.
+The `ai/`, `editor/` and `indexer/` packages are legacy modules kept for reference. No code under `emend/` imports them; [the import-boundary test](../tests/test_no_legacy_imports.py) checks this.

@@ -10,8 +10,10 @@ Emend receives runtime errors through a JSON endpoint (Sentry integration comes 
 
 - **Error ingestion**: a per-project JSON ingest endpoint, authenticated with an ingest key.
 - **AI-generated fixes**: the LLM returns size-limited search/replace changes; sensitive paths are blocked.
+- **Context for fixes**: line windows by default, or the enclosing function when enabled; optional call sites, dependency definitions and enclosing-class outlines add bounded reference context.
 - **Static checks**: syntax checks only; code is never executed.
 - **Git/PR**: pushes a `emend/...` branch and opens a draft PR labeled `emend:unverified` through the GitHub App.
+- **Impact note**: an optional, model-generated impact and risk note is added to the draft PR; it is not verified by running code.
 - **Sign-in and roles**: GitHub OAuth restricted to an org, with admin and member roles.
 
 ## Architecture
@@ -24,11 +26,11 @@ See [architecture/README.md](architecture/README.md) for the full English archit
 - **Worker** (arq + Redis): processes fix jobs asynchronously.
 - **Postgres**: stores projects, jobs and state (migrations via Alembic).
 - **Git mirror/worktree**: a mirror clone plus a dedicated worktree for each job.
-- **LLM provider** via LangChain (configured with `LLM_MODEL`).
+- **LLM provider** via LangChain (the active model saved under `/app/ai`, or `LLM_MODEL` when none is active).
 
 ## Running Emend v2
 
-Emend v2 receives runtime errors over HTTP, asks an LLM to propose a patch, then pushes a `emend/*` branch and opens a **draft PR** labeled `emend:unverified` (code is never executed; only syntax is checked).
+Emend v2 receives runtime errors over HTTP, builds bounded code context, asks an LLM to propose a patch, then pushes a `emend/*` branch and opens a **draft PR** labeled `emend:unverified` (code is never executed; only syntax is checked). See [context and analysis layers](architecture/analysis.md) for the optional context and impact steps.
 
 1. **Fill in `.env`**: run `cp .env.example .env`, then set `JWT_SECRET`, `SECRETS_KEY` (a Fernet key; the command to generate one is in `.env.example`), `ALLOWED_GITHUB_ORG`, `ADMIN_GITHUB_LOGINS`, `PUBLIC_BASE_URL`, `LLM_MODEL` plus the provider's API key, and temporarily uncomment `SETUP_TOKEN` (at least 32 characters; an empty `SETUP_TOKEN=` line prevents the app from starting). The four `GITHUB_*` variables are not needed (optional/legacy).
 2. **Start**: `docker compose up --build` (postgres, redis, migrate, api on port 8000, worker).
@@ -73,13 +75,17 @@ make migrate           # alembic upgrade head (runs outside docker)
 ```
 emend/
 ├── emend/        # Emend v2: API, ingest, worker, gitops, fixer
+│   └── analysis/ # function locator and dependency analysis
 ├── migrations/      # Alembic migrations
-├── ai/ editor/ indexer/   # shared modules / to be reused in a later phase
+├── ai/ editor/ indexer/   # legacy reference modules; v2 does not import them
 ├── architecture/    # architecture docs (English): see architecture/README.md
+├── evaluation/      # offline evaluation tool; not imported by v2
 ├── docker/          # emend.Dockerfile
 ├── tests/           # test suite
 └── docker-compose.yml
 ```
+
+The v2 import boundary is checked by [tests/test_no_legacy_imports.py](tests/test_no_legacy_imports.py).
 
 ## 🤝 Contributing
 
@@ -97,7 +103,7 @@ This project is released under the MIT License.
 
 ## 🆘 Support
 
-- **Documentation**: [Full Documentation](docs/)
+- **Documentation**: [Architecture documentation](architecture/README.md)
 - **Issues**: [GitHub Issues](https://github.com/your-org/emend/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/your-org/emend/discussions)
 
