@@ -159,6 +159,15 @@ def _python_imports(worktree: Path, rel: str, source: str, tree=None,
             for alias in node.names:
                 if alias.name == "*":
                     continue
+                if base is None:
+                    # Namespace packages need not have an __init__.py, but an
+                    # imported submodule still has to resolve to a local file.
+                    subname = ".".join(part for part in (node.module, alias.name) if part)
+                    submodule = _resolve_py(worktree, rel, subname, node.level)
+                    if submodule:
+                        result.append(ImportBinding(alias.asname or alias.name,
+                                                    submodule, None, "module"))
+                    continue
                 # A package submodule wins over an initializer attribute.
                 submodule = None
                 if base and base.endswith("/__init__.py"):

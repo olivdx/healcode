@@ -60,6 +60,16 @@ def test_python_schemas_preserve_line_numbers_and_omit_bodies():
     assert "      ..." in rendered
 
 
+def test_namespace_package_submodule_resolves_without_initializer(tmp_path):
+    _write(tmp_path, "namespace/sub.py", "def helper(): return 1\n")
+    source = "from namespace import sub as mod\n"
+    assert [(b.local_name, b.target_rel_path, b.symbol) for b in
+            import_bindings(tmp_path, "app.py", source)] == [("mod", "namespace/sub.py", None)]
+    assert [(b.local_name, b.target_rel_path) for b in
+            import_bindings(tmp_path, "namespace/app.py", "from . import sub\n")] == [
+                ("sub", "namespace/sub.py")]
+
+
 def test_inline_function_bodies_are_not_rendered():
     source = "def short(x: int) -> int: return x + 1\n"
     rendered = render_definition("short.py", extract_definitions(source, "python")[0])
