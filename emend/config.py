@@ -11,6 +11,21 @@ CONTEXT_MODE = os.environ.get("CONTEXT_MODE", "window").strip().lower()
 RELATED_CONTEXT = os.environ.get("RELATED_CONTEXT", "off").strip().lower()
 
 
+def related_layers(value: str | None = None) -> frozenset[str]:
+    """Parse the process-level related-context switch into explicit layers."""
+    raw = RELATED_CONTEXT if value is None else value
+    tokens = frozenset(part.strip().lower() for part in raw.split(",") if part.strip())
+    valid = frozenset({"usage", "deps", "class"})
+    if not tokens or tokens == {"off"}:
+        return frozenset()
+    if "off" in tokens or not tokens <= valid:
+        raise ValueError(
+            "invalid RELATED_CONTEXT; valid tokens: off, usage, deps, class "
+            "(off cannot be combined)"
+        )
+    return tokens
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 

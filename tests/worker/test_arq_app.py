@@ -188,7 +188,10 @@ async def test_rerun_of_queued_job_runs_normally(monkeypatch, session_factory, t
     assert seen == [jid]
 
 
-async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize("related,expected", [
+    ("off", "off"), ("usage", "usage"), ("class,deps", "class,deps"),
+])
+async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path, caplog, related, expected):
     from cryptography.fernet import Fernet
 
     from emend.config import Settings
@@ -206,6 +209,7 @@ async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path, caplo
         workspace_root=tmp_path / "ws",
     )
     monkeypatch.setattr(arq_app, "get_settings", lambda: settings)
+    monkeypatch.setattr(arq_app, "RELATED_CONTEXT", related)
     caplog.set_level("INFO", logger="emend.worker.arq_app")
     ctx = {"redis": object()}
     await arq_app.on_startup(ctx)
@@ -219,7 +223,7 @@ async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path, caplo
             if record.message.startswith("worker config ")
         ]
         assert config_logs == [
-            "worker config context_mode=window related_context=off "
+            f"worker config context_mode=window related_context={expected} "
             "function_analyzer=unavailable function_languages=none"
         ]
         assert not any(".py" in message or "=" not in message for message in config_logs)

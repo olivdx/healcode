@@ -124,7 +124,7 @@ class FunctionLocator:
 
     def __init__(self, languages: dict[str, object] | None = None):
         if languages is None:
-            languages = _load_languages()
+            languages = load_languages()
         self._languages = dict(languages)
 
     @property
@@ -153,7 +153,7 @@ class FunctionLocator:
         return None
 
 
-def _load_languages() -> dict[str, object]:
+def load_languages() -> dict[str, object]:
     loaders = (
         ("javascript", "tree_sitter_javascript", "language"),
         ("typescript", "tree_sitter_typescript", "language_typescript"),
@@ -169,6 +169,9 @@ def _load_languages() -> dict[str, object]:
         except Exception as exc:
             logger.debug("function locator grammar %s: %s", kind, type(exc).__name__)
     return result
+
+
+_load_languages = load_languages
 
 
 def build_default_locator() -> FunctionLocator:
