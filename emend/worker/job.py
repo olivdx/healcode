@@ -24,7 +24,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from emend.config import RELATED_CONTEXT
+from emend.config import RELATED_CONTEXT, related_layers
 from emend.db.models import (
     ACTIVE_JOB_STATES,
     ErrorEvent as ErrorEventRow,
@@ -703,7 +703,8 @@ class _JobRun:
         context = context_result.text
         related = ""
         related_sites = 0
-        related_mode = "usage" if RELATED_CONTEXT == "usage" else "off"
+        layers = related_layers(RELATED_CONTEXT)
+        related_mode = "usage" if "usage" in layers else "off"
         related_budget = min(15_000, max(0, self.deps.max_context_chars - len(context)))
         if related_mode == "usage" and related_budget > 0:
             try:
@@ -729,9 +730,35 @@ class _JobRun:
                 logger.debug("related context unavailable; continuing without it", exc_info=True)
         elif related_mode == "usage":
             logger.debug("related context skipped: no remaining context budget")
+        dependencies = ""
+        deps_count = deps_chars = class_chars = 0
+        dependency_budget = min(
+            10_000, self.deps.max_context_chars // 5,
+            max(0, self.deps.max_context_chars - len(context) - len(related)),
+        )
+        if layers.intersection({"deps", "class"}) and dependency_budget > 0 and any(
+            piece.kind == "function" for piece in context_result.pieces
+        ):
+            try:
+                from emend.analysis.deps import build_dependency_context
+
+                dependency_result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        build_dependency_context, worktree, context_result.pieces,
+                        layers, dependency_budget,
+                    ),
+                    timeout=20.0,
+                )
+                dependencies = dependency_result.text
+                deps_count = dependency_result.deps
+                deps_chars = dependency_result.deps_chars
+                class_chars = dependency_result.class_chars
+            except Exception:
+                logger.debug("dependency context unavailable; continuing without it", exc_info=True)
         logger.info(
             "context stats context_mode=%s related_context=%s frames=%d function=%d "
-            "window=%d related_sites=%d primary_chars=%d related_chars=%d",
+            "window=%d related_sites=%d primary_chars=%d related_chars=%d "
+            "deps=%d deps_chars=%d class_chars=%d",
             "function" if self.deps.function_analyzer is not None else "window",
             related_mode,
             len(event.frames),
@@ -740,6 +767,9 @@ class _JobRun:
             related_sites,
             len(context),
             len(related),
+            deps_count,
+            deps_chars,
+            class_chars,
         )
         max_attempts = self.project.guardrail("max_attempts")
         max_files = self.project.guardrail("max_files")
@@ -756,7 +786,8 @@ class _JobRun:
                 try:
                     result = await llm_complete_with_info(
                         self.deps.llm,
-                        build_prompt(event, context, previous_error, related or None),
+                        build_prompt(event, context, previous_error, related or None,
+                                     dependencies or None),
                     )
                 finally:
                     def safe_number(value):

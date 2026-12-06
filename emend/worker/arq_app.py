@@ -13,7 +13,7 @@ import httpx
 from arq import Retry, create_pool
 from arq.connections import ArqRedis, RedisSettings
 
-from emend.config import CONTEXT_MODE, RELATED_CONTEXT, get_settings
+from emend.config import CONTEXT_MODE, RELATED_CONTEXT, get_settings, related_layers
 from emend.logging import configure_logging
 from emend.db.session import make_engine, make_session_factory
 from emend.fixer.ai_config import ResolvingLLM
@@ -98,7 +98,7 @@ async def on_startup(ctx: dict[str, Any]) -> None:
         "worker config context_mode=%s related_context=%s function_analyzer=%s "
         "function_languages=%s",
         "function" if function_analyzer is not None else "window",
-        "usage" if RELATED_CONTEXT == "usage" else "off",
+        ",".join(sorted(related_layers(RELATED_CONTEXT))) or "off",
         "ready" if function_analyzer is not None else "unavailable",
         ",".join(function_analyzer.supported_languages) if function_analyzer else "none",
     )
