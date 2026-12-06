@@ -33,7 +33,7 @@ from evaluation.configurations import ContextConfiguration
 
 # Whitespace-normalized source of _JobRun._patch_loop at B2 implementation time.
 # Refresh only after comparing this mirror with production; see the tool below.
-PRODUCTION_PATCH_LOOP_SHA256 = "e695f63243237438248c6bb9411fc5ef1ef4050d8835e0c84b234fdb1b0adef7"
+PRODUCTION_PATCH_LOOP_SHA256 = "615dcbdb24f7915e937fd3d4fad8ce1cfd093c48563a24ea2cef7edca5be20fc"
 
 
 def select_frames(event: ErrorEvent, worktree: Path,

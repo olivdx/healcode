@@ -71,10 +71,12 @@ async def test_dependency_job_adds_context_and_count_only_log(tmp_path, monkeypa
     assert "definition: Box" in llm.prompts[0]
     stats = [r.message for r in caplog.records if r.message.startswith("context stats")]
     assert len(stats) == 1
+    assert f"job={run.job_id}" in stats[0]
+    assert "related_context=class,deps" in stats[0]
     assert "deps=1" in stats[0] and "class_chars=" in stats[0]
     assert "helper.py" not in stats[0] and "Box" not in stats[0]
     assert {item.split("=", 1)[0] for item in stats[0].split()[2:]} == {
-        "context_mode", "related_context", "frames", "function", "window",
+        "job", "context_mode", "related_context", "frames", "function", "window",
         "related_sites", "primary_chars", "related_chars", "deps",
         "deps_chars", "class_chars",
     }

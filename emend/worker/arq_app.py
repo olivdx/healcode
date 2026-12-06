@@ -13,7 +13,10 @@ import httpx
 from arq import Retry, create_pool
 from arq.connections import ArqRedis, RedisSettings
 
-from emend.config import CONTEXT_MODE, IMPACT_NOTE, RELATED_CONTEXT, get_settings, related_layers
+from emend.config import (
+    CONTEXT_MODE, IMPACT_NOTE, IMPACT_NOTE_TIMEOUT_S, RELATED_CONTEXT,
+    get_settings, related_layers,
+)
 from emend.logging import configure_logging
 from emend.db.session import make_engine, make_session_factory
 from emend.fixer.ai_config import ResolvingLLM
@@ -104,11 +107,12 @@ async def on_startup(ctx: dict[str, Any]) -> None:
             ",".join(sorted(layers)),
         )
     logger.info(
-        "worker config context_mode=%s related_context=%s impact_note=%s function_analyzer=%s "
+        "worker config context_mode=%s related_context=%s impact_note=%s impact_timeout_s=%g function_analyzer=%s "
         "function_languages=%s",
         "function" if function_analyzer is not None else "window",
         ",".join(sorted(layers)) or "off",
         IMPACT_NOTE,
+        IMPACT_NOTE_TIMEOUT_S,
         "ready" if function_analyzer is not None else "unavailable",
         ",".join(function_analyzer.supported_languages) if function_analyzer else "none",
     )

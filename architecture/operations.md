@@ -2,7 +2,7 @@
 
 ## Configuration
 
-The table lists settings read by `emend/config.py`. Docker Compose passes `.env` into the API and worker through `env_file`. Outside Compose, export `CONTEXT_MODE`, `RELATED_CONTEXT` and `IMPACT_NOTE` in the process environment: they are module constants and do not read `.env`. See `.env.example` for sample values.
+The table lists settings read by `emend/config.py`. Docker Compose passes `.env` into the API and worker through `env_file`. Outside Compose, export `CONTEXT_MODE`, `RELATED_CONTEXT`, `IMPACT_NOTE` and `IMPACT_NOTE_TIMEOUT_S` in the process environment: they are module constants and do not read `.env`. See `.env.example` for sample values.
 
 | Variable | Required | Purpose |
 |---|---|---|
@@ -25,6 +25,7 @@ The table lists settings read by `emend/config.py`. Docker Compose passes `.env`
 | `CONTEXT_MODE` | no | `window` (default) or `function`; read from the process environment at import. |
 | `RELATED_CONTEXT` | no | Comma-separated layers from `usage`, `deps`, `class`; `off` (default) must stand alone. Read from the process environment at import. |
 | `IMPACT_NOTE` | no | `off` (default) or `on`; invalid values fail startup. Read from the process environment at import. |
+| `IMPACT_NOTE_TIMEOUT_S` | no | Optional impact step timeout in seconds; default 60, accepts 10–300; invalid values fail startup. Read from the process environment at import. |
 | `WORKSPACE_ROOT` | no | Where mirrors and worktrees live (default `var/workspaces`). |
 
 Provider integrations also read their own key variables (`OPENAI_API_KEY`, `OPENAI_API_BASE`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`) when no saved active AI model supplies a key. `LOG_LEVEL` is read by `emend/logging.py` (default `INFO`), outside `emend/config.py`.
@@ -48,7 +49,7 @@ For these four provider routes, client-side retries are disabled and transient f
 | Primary code context | Deepest frame first; ±40 lines per frame or enclosing function up to 150 lines; default budget `LLM_MAX_CONTEXT_CHARS=60,000` |
 | Related usage context | At most five sites, two per file; `min(15,000, remaining primary budget)` characters; 20 s limit |
 | Dependency and class context | At most eight dependency definitions; shared `min(10,000, max_context_chars // 5, remaining after primary and usage)` character budget; 20 s limit |
-| Impact note | Optional call after a successful patch in PR mode; 60 s limit; errors omit the note |
+| Impact note | Optional call after a successful patch in PR mode; `IMPACT_NOTE_TIMEOUT_S` (default 60 s); errors omit the note |
 | Worker concurrency | 4 jobs per worker process, 1 job per project at a time |
 | arq job timeout / max tries | 1 800 s / 80 |
 | Project lock TTL | 1 920 s |
@@ -57,7 +58,7 @@ For these four provider routes, client-side retries are disabled and transient f
 | `LLM_MAX_OUTPUT_TOKENS` | Output budget; default 4096 from Settings, not controlled by the `/app/ai` page |
 | LLM deferral delay | provider hint clamped to 10–600 s, default 60 s |
 
-At startup the worker logs one `worker config` INFO line with effective context mode, related layers, impact-note switch, analyzer status and supported function languages. Each patch attempt logs `context stats` (counts and modes) and `llm job` (model name, finish reason, token counts and latency). The optional impact step logs `impact job` with status, a fixed reason code, token counts and latency. These lines contain no prompts, replies, code or file paths.
+At startup the worker logs one `worker config` INFO line with effective context mode, related layers, impact-note switch and timeout, analyzer status and supported function languages. Each patch attempt logs `context stats` (job ID, effective layers, counts and modes) and `llm job` (model name, finish reason, token counts and latency). The optional impact step logs `impact job` with status, a fixed reason code, token counts and latency. These lines contain no prompts, replies, code or file paths.
 
 ## Running locally
 

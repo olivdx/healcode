@@ -384,7 +384,7 @@ async def test_impact_timeout_still_opens_normal_pr(session_factory, make_deps, 
     original_wait_for = job_mod.asyncio.wait_for
 
     async def expire(awaitable, timeout):
-        if timeout == 60.0:
+        if timeout == job_mod.IMPACT_NOTE_TIMEOUT_S:
             awaitable.close()
             raise TimeoutError("impact timeout")
         return await original_wait_for(awaitable, timeout)
@@ -394,6 +394,49 @@ async def test_impact_timeout_still_opens_normal_pr(session_factory, make_deps, 
     deps = make_deps([GOOD_FIX])
     assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
     assert len(deps.llm.prompts) == 1
+    assert "### Impact and risk" not in deps.provider.prs[0]["body"]
+    assert any("status=skipped reason=timeout" in record.message for record in caplog.records
+               if record.message.startswith("impact job="))
+
+
+async def test_impact_slow_llm_is_cancelled_without_leaking_task(
+    session_factory, make_deps, monkeypatch, caplog
+):
+    from emend.worker import job as job_mod
+
+    class SlowImpactLLM:
+        def __init__(self):
+            self.prompts = []
+            self.pending_task = None
+            self.cancelled = False
+
+        async def complete(self, prompt):
+            self.prompts.append(prompt)
+            if len(self.prompts) == 1:
+                return GOOD_FIX
+            self.pending_task = asyncio.current_task()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE_TIMEOUT_S", 0.01)
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([])
+    deps.llm = SlowImpactLLM()
+    tasks_before = asyncio.all_tasks()
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 1 and len(attempts) == 1
+    assert len(deps.llm.prompts) == 2
+    assert deps.llm.cancelled is True
+    # Python 3.12 wait_for can cancel the current task rather than allocate a child.
+    assert deps.llm.pending_task is asyncio.current_task() or deps.llm.pending_task.done()
+    assert asyncio.all_tasks() - tasks_before == set()
     assert "### Impact and risk" not in deps.provider.prs[0]["body"]
     assert any("status=skipped reason=timeout" in record.message for record in caplog.records
                if record.message.startswith("impact job="))
@@ -492,6 +535,7 @@ async def test_related_context_is_added_once_and_stats_are_safe(
     assert "<related_context>" in deps.llm.prompts[0]
     records = [record.message for record in caplog.records if record.message.startswith("context stats")]
     assert len(records) == 1
+    assert f"job={job_id}" in records[0] and "related_context=usage" in records[0]
     assert "related_sites=1" in records[0]
     assert "caller.py" not in records[0] and "value =" not in records[0]
 

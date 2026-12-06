@@ -218,6 +218,7 @@ async def test_on_startup_wires_configured_provider(
     monkeypatch.setattr(arq_app, "get_settings", lambda: settings)
     monkeypatch.setattr(arq_app, "RELATED_CONTEXT", related)
     monkeypatch.setattr(arq_app, "IMPACT_NOTE", impact)
+    monkeypatch.setattr(arq_app, "IMPACT_NOTE_TIMEOUT_S", 45.5)
     monkeypatch.setattr(arq_app, "CONTEXT_MODE", mode)
     if ready:
         class Analyzer:
@@ -244,7 +245,7 @@ async def test_on_startup_wires_configured_provider(
         ]
         assert config_logs == [
             f"worker config context_mode={'function' if ready else 'window'} "
-            f"related_context={expected} impact_note={impact} "
+            f"related_context={expected} impact_note={impact} impact_timeout_s=45.5 "
             f"function_analyzer={'ready' if ready else 'unavailable'} "
             f"function_languages={'python' if ready else 'none'}"
         ]

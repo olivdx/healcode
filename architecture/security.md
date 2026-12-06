@@ -47,7 +47,7 @@ Git never sees a token on disk or in `argv`: the `Authorization` header is passe
 | Push guard | Only branches named `emend/*` that pass `git check-ref-format` can be pushed; never force; base branch untouched. |
 | Review gate | Pull requests are always drafts labelled `emend:unverified` with a "not verified by running code" notice. |
 | PR text sanitizer | At publication, untrusted PR title and body fields lose HTML, Markdown links/images and recognized URL forms, neutralize mentions and issue references, and are bounded to one line per field. Commit-message data is reduced to one line with controls and bidi/invisible characters removed. Stored values remain raw. |
-| Impact-note contract | Optional PR-only model reply must be a JSON object with a summary (≤400 chars), risk (`low`, `medium`, `high`), and up to five behavior changes and five review hints (≤200 chars each). Rendering sanitizes text, maps risk through fixed labels, and adds a fixed unverified footer. Errors or a 60 s timeout omit the note. |
+| Impact-note contract | Optional PR-only model reply must be a JSON object with a summary (≤400 chars), risk (`low`, `medium`, `high`), and up to five behavior changes and five review hints (≤200 chars each). Rendering sanitizes text, maps risk through fixed labels, and adds a fixed unverified footer. Errors or an `IMPACT_NOTE_TIMEOUT_S` timeout omit the note. |
 
 ## Known gaps
 

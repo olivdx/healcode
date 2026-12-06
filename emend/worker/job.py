@@ -24,7 +24,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from emend.config import IMPACT_NOTE, RELATED_CONTEXT, related_layers
+from emend.config import IMPACT_NOTE, IMPACT_NOTE_TIMEOUT_S, RELATED_CONTEXT, related_layers
 from emend.db.models import (
     ACTIVE_JOB_STATES,
     ErrorEvent as ErrorEventRow,
@@ -534,7 +534,7 @@ class _JobRun:
                 return rendered, "ok", result
 
             try:
-                note, reason, reply = await asyncio.wait_for(step(), timeout=60.0)
+                note, reason, reply = await asyncio.wait_for(step(), timeout=IMPACT_NOTE_TIMEOUT_S)
             except asyncio.TimeoutError:
                 reason = "timeout"
             except Exception:
@@ -840,11 +840,12 @@ class _JobRun:
             except Exception as exc:
                 logger.debug("dependency context unavailable: %s", type(exc).__name__)
         logger.info(
-            "context stats context_mode=%s related_context=%s frames=%d function=%d "
+            "context stats job=%s context_mode=%s related_context=%s frames=%d function=%d "
             "window=%d related_sites=%d primary_chars=%d related_chars=%d "
             "deps=%d deps_chars=%d class_chars=%d",
+            self.job_id,
             "function" if self.deps.function_analyzer is not None else "window",
-            related_mode,
+            ",".join(sorted(layers)) or "off",
             len(event.frames),
             sum(piece.kind == "function" for piece in context_result.pieces),
             sum(piece.kind == "window" for piece in context_result.pieces),

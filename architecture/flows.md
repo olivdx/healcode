@@ -76,7 +76,7 @@ sequenceDiagram
     W->>GH: Push emend/err-{id}-{job}
     alt PR mode
         opt impact note enabled
-            W->>LLM: Ask for impact and risk note from final successful diff (60s limit)
+            W->>LLM: Ask for impact and risk note from final successful diff (configured timeout)
             Note over W: Invalid or unavailable note is skipped
         end
         W->>GH: Open draft PR + label emend:unverified
@@ -86,7 +86,7 @@ sequenceDiagram
     end
 ```
 
-Primary context uses ±40 lines around a mapped frame by default. With `CONTEXT_MODE=function`, it uses the enclosing function when found and at most 150 lines long; otherwise that frame uses a line window. The primary budget defaults to 60,000 characters (`LLM_MAX_CONTEXT_CHARS`). Optional `usage` call-site context uses up to `min(15,000, remaining)` characters (at most five sites, two per file). Optional `deps` and `class` context together use up to `min(10,000, primary budget / 5, remaining after primary and usage)` characters; dependency extraction includes at most eight definitions. The usage and dependency steps each have a 20-second limit. Their exceptions and timeouts produce no extra context and do not defer or fail the job. The optional impact step runs only for PR mode after a successful patch; its errors or 60-second timeout omit the note without changing attempts, deferral or PR creation. Primary-context failures do not have this blanket isolation. See [context and analysis layers](analysis.md).
+Primary context uses ±40 lines around a mapped frame by default. With `CONTEXT_MODE=function`, it uses the enclosing function when found and at most 150 lines long; otherwise that frame uses a line window. The primary budget defaults to 60,000 characters (`LLM_MAX_CONTEXT_CHARS`). Optional `usage` call-site context uses up to `min(15,000, remaining)` characters (at most five sites, two per file). Optional `deps` and `class` context together use up to `min(10,000, primary budget / 5, remaining after primary and usage)` characters; dependency extraction includes at most eight definitions. The usage and dependency steps each have a 20-second limit. Their exceptions and timeouts produce no extra context and do not defer or fail the job. The optional impact step runs only for PR mode after a successful patch; its errors or `IMPACT_NOTE_TIMEOUT_S` timeout omit the note without changing attempts, deferral or PR creation. Primary-context failures do not have this blanket isolation. See [context and analysis layers](analysis.md).
 
 ### Ingest rules
 

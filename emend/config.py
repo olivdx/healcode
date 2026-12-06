@@ -1,4 +1,5 @@
 from functools import lru_cache
+import math
 import os
 from pathlib import Path
 from typing import Annotated
@@ -12,6 +13,12 @@ RELATED_CONTEXT = os.environ.get("RELATED_CONTEXT", "off").strip().lower()
 IMPACT_NOTE = os.environ.get("IMPACT_NOTE", "off").strip().lower()
 if IMPACT_NOTE not in {"off", "on"}:
     raise ValueError("invalid IMPACT_NOTE; valid values: off, on")
+try:
+    IMPACT_NOTE_TIMEOUT_S = float(os.environ.get("IMPACT_NOTE_TIMEOUT_S", "60").strip())
+except (ValueError, OverflowError):
+    raise ValueError("invalid IMPACT_NOTE_TIMEOUT_S; expected a number from 10 to 300") from None
+if not math.isfinite(IMPACT_NOTE_TIMEOUT_S) or not 10 <= IMPACT_NOTE_TIMEOUT_S <= 300:
+    raise ValueError("invalid IMPACT_NOTE_TIMEOUT_S; expected a number from 10 to 300")
 
 
 def related_layers(value: str | None = None) -> frozenset[str]:

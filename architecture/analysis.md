@@ -9,8 +9,9 @@ The fixer maps in-app stack frames to existing, allowed files in a per-job workt
 | `CONTEXT_MODE` | `window` | `function` enables the function locator. If loading the locator fails, the worker logs the fallback and uses windows. |
 | `RELATED_CONTEXT` | `off` | Comma-separated set of `usage`, `deps`, `class`; `off` must be alone. `deps` and `class` need function pieces and a loaded locator. |
 | `IMPACT_NOTE` | `off` | `on` requests an extra note only after a successful patch in PR mode. Other values fail startup. |
+| `IMPACT_NOTE_TIMEOUT_S` | `60` | Limits the optional impact step to 10–300 seconds; invalid values fail startup. |
 
-These are module constants read from the process environment. Docker Compose passes `.env` through `env_file`; outside Compose, export them before starting the worker. The startup INFO line reports effective settings and the locator's loaded languages.
+These are module constants read from the process environment. Docker Compose passes `.env` through `env_file`; outside Compose, export them before starting the worker. The startup INFO line reports effective settings, the impact timeout and the locator's loaded languages.
 
 ## Primary context
 
@@ -32,7 +33,7 @@ The prompt puts primary code in `<code_context>`, call sites in `<related_contex
 
 ## Impact note
 
-With `IMPACT_NOTE=on`, PR mode requests a second model reply after the patch succeeds, using the final successful attempt's diff. The diff paths are checked against guarded edit paths. The reply must satisfy the bounded JSON contract for summary, risk, behavior changes and review hints. The renderer sanitizes model text, uses fixed risk labels and adds a fixed unverified footer. The whole step has a 60-second limit; errors omit the note and the normal draft PR proceeds. Branch-only mode skips it. The note is model-generated and not verified by running code.
+With `IMPACT_NOTE=on`, PR mode requests a second model reply after the patch succeeds, using the final successful attempt's diff. The diff paths are checked against guarded edit paths. The reply must satisfy the bounded JSON contract for summary, risk, behavior changes and review hints. The renderer sanitizes model text, uses fixed risk labels and adds a fixed unverified footer. The whole step uses `IMPACT_NOTE_TIMEOUT_S` (default 60 seconds); errors omit the note and the normal draft PR proceeds. Branch-only mode skips it. The note is model-generated and not verified by running code.
 
 ## Limits and exclusions
 
