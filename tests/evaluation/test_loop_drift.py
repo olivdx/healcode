@@ -208,3 +208,15 @@ async def test_unexpected_script_exhaustion_keeps_call_count_without_provider_te
     assert result.llm_calls == 2 and result.attempts_recorded == 1
     assert result.attempt_info[-1]["error_class"] == "RuntimeError"
     assert "prompt" not in str(result.attempt_info)
+
+
+@pytest.mark.asyncio
+async def test_existing_frame_with_empty_context_still_calls_llm(tmp_path):
+    ws = _worktree(tmp_path / "empty")
+    (ws.root / "app.py").write_text("")
+    llm = ScriptedLLM([{"text": "not json"}])
+    result = await run_patch_loop(ws, ws.root, EVENT, llm, configuration("window"),
+                                  LoopOptions(max_attempts=1))
+    assert result.context_stats["context_empty"] is True
+    assert result.outcome == "invalid_proposal" and result.llm_calls == 1
+    assert len(llm.prompts) == 1
