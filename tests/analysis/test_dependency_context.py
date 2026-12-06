@@ -75,6 +75,11 @@ def test_inline_function_bodies_are_not_rendered():
     rendered = render_definition("short.py", extract_definitions(source, "python")[0])
     assert "def short(x: int) -> int:" in rendered
     assert "return x + 1" not in rendered
+    cls = "class Box:\n    def run(self): return 42\n    class Inner: pass\n"
+    rendered_class = render_definition("box.py", extract_definitions(cls, "python")[0])
+    assert "def run(self):" in rendered_class
+    assert "class Inner:" in rendered_class
+    assert "return 42" not in rendered_class and "pass" not in rendered_class
 
 
 def test_python_deps_used_names_same_file_class_and_budget(tmp_path):

@@ -86,6 +86,12 @@ def _python_definition(node: ast.AST, lines: list[str], *, class_skeleton: bool 
         if child.lineno == node.lineno:
             rendered_lines[node.lineno - 1] = _trim_python_inline_header(lines[node.lineno - 1])
             break
+    if isinstance(node, ast.ClassDef):
+        for child in node.body:
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if child.body and child.body[0].lineno == child.lineno:
+                    rendered_lines[child.lineno - 1] = _trim_python_inline_header(
+                        lines[child.lineno - 1])
     return Definition(node.name, start, end, _numbered(rendered_lines, selected),
                       "class" if isinstance(node, ast.ClassDef) else "function")
 
