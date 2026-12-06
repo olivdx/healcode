@@ -1,0 +1,22 @@
+{
+  "environment": null,
+  "exception_type": "ZeroDivisionError",
+  "exception_value": "division by zero",
+  "fingerprint": null,
+  "frames": [
+    {
+      "filename": "tests/test_app.py",
+      "function": "test_bug",
+      "in_app": false,
+      "lineno": 4
+    },
+    {
+      "filename": "app.py",
+      "function": "fraction",
+      "in_app": true,
+      "lineno": 2
+    }
+  ],
+  "raw": null,
+  "release": null
+}

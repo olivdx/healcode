@@ -1,0 +1,35 @@
+{
+  "id": "key_error",
+  "language": "python",
+  "source": "manual",
+  "contamination_risk": "low",
+  "tags": [
+    "KeyError",
+    "KeyError"
+  ],
+  "repo": "repo",
+  "image": "python:3.11-slim",
+  "target_tests": [
+    "tests/test_app.py::test_bug"
+  ],
+  "test_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "{target}"
+  ],
+  "regression_cmd": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "tests/test_app.py::test_ok"
+  ],
+  "path_mappings": [
+    {
+      "from": "/case/",
+      "to": ""
+    }
+  ]
+}

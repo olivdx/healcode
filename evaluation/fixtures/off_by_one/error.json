@@ -1,0 +1,22 @@
+{
+  "environment": null,
+  "exception_type": "IndexError",
+  "exception_value": "list index out of range",
+  "fingerprint": null,
+  "frames": [
+    {
+      "filename": "tests/test_app.py",
+      "function": "test_bug",
+      "in_app": false,
+      "lineno": 5
+    },
+    {
+      "filename": "app.py",
+      "function": "pick",
+      "in_app": true,
+      "lineno": 2
+    }
+  ],
+  "raw": null,
+  "release": null
+}

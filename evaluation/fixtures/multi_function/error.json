@@ -1,0 +1,28 @@
+{
+  "environment": null,
+  "exception_type": "ValueError",
+  "exception_value": "invalid literal for int() with base 10: 'bad'",
+  "fingerprint": null,
+  "frames": [
+    {
+      "filename": "tests/test_app.py",
+      "function": "test_bug",
+      "in_app": false,
+      "lineno": 4
+    },
+    {
+      "filename": "app.py",
+      "function": "load",
+      "in_app": true,
+      "lineno": 5
+    },
+    {
+      "filename": "app.py",
+      "function": "parse_number",
+      "in_app": true,
+      "lineno": 2
+    }
+  ],
+  "raw": null,
+  "release": null
+}
