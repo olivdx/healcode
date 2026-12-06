@@ -1,5 +1,7 @@
 import asyncio
-import json
+import hashlib
+import inspect
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,9 +16,10 @@ from emend.worker.job import _JobRun
 from evaluation.configurations import configuration
 from evaluation.fake import ScriptedLLM
 from evaluation.loop import (
-    PRODUCTION_PATCH_LOOP_SHA256, LoopOptions, production_loop_hash,
+    PRODUCTION_PATCH_LOOP_SHA256, LoopOptions,
     run_patch_loop, select_frames,
 )
+from evaluation.tools.update_loop_hash import production_loop_hash
 
 
 GOOD = {"root_cause": "zero denominator", "summary": "use zero", "edits": [
@@ -172,7 +175,10 @@ async def test_spy_uses_production_building_blocks(tmp_path, monkeypatch):
 
 
 def test_production_patch_loop_tripwire():
-    assert production_loop_hash() == PRODUCTION_PATCH_LOOP_SHA256, (
+    via_inspect = hashlib.sha256(re.sub(
+        r"\s+", " ", inspect.getsource(_JobRun._patch_loop)).strip().encode()).hexdigest()
+    assert production_loop_hash() == via_inspect
+    assert via_inspect == PRODUCTION_PATCH_LOOP_SHA256, (
         "production patch loop changed: re-check evaluation/loop.py, then update the hash with "
         "`python -m evaluation.tools.update_loop_hash`"
     )

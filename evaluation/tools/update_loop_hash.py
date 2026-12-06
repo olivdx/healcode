@@ -1,9 +1,25 @@
 """Update the patch-loop drift tripwire after reviewing the production diff."""
 
+import ast
+import hashlib
 from pathlib import Path
 import re
 
-from evaluation.loop import production_loop_hash
+
+def production_loop_hash() -> str:
+    """Read the method source without importing the production worker."""
+    job_file = Path(__file__).resolve().parents[2] / "emend" / "worker" / "job.py"
+    source = job_file.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    method = next(
+        node for parent in tree.body if isinstance(parent, ast.ClassDef)
+        and parent.name == "_JobRun" for node in parent.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_patch_loop"
+    )
+    lines = source.splitlines(keepends=True)
+    method_source = "".join(lines[method.lineno - 1:method.end_lineno])
+    normalized = re.sub(r"\s+", " ", method_source).strip()
+    return hashlib.sha256(normalized.encode()).hexdigest()
 
 
 def update_hash_file(target: Path) -> str:

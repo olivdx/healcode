@@ -9,9 +9,6 @@ while transient deferral mirrors _JobRun.execute/_defer (lines 513-562).
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import inspect
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -34,13 +31,6 @@ from evaluation.configurations import ContextConfiguration
 # Whitespace-normalized source of _JobRun._patch_loop at B2 implementation time.
 # Refresh only after comparing this mirror with production; see the tool below.
 PRODUCTION_PATCH_LOOP_SHA256 = "d85d4afd7301435e0787a8c4e7b6ffecc0d5951fd5ee205ba2859d6f98d2107e"
-
-
-def production_loop_hash() -> str:
-    from emend.worker.job import _JobRun
-
-    source = re.sub(r"\s+", " ", inspect.getsource(_JobRun._patch_loop)).strip()
-    return hashlib.sha256(source.encode()).hexdigest()
 
 
 def select_frames(event: ErrorEvent, worktree: Path,
