@@ -2,6 +2,8 @@ import asyncio
 import json
 import logging
 import re
+import time
+from dataclasses import dataclass
 from typing import Protocol
 
 from pydantic import BaseModel, Field, ValidationError
@@ -40,6 +42,125 @@ EMPTY_RESPONSE_REASON = (
     "model returned an empty response; a reasoning model may have used all "
     "LLM_MAX_OUTPUT_TOKENS on reasoning (raise it or pick a non-reasoning model)"
 )
+
+
+@dataclass(frozen=True)
+class LLMResult:
+    """One reply and best-effort usage data.
+
+    OpenAI-compatible completion_tokens includes reasoning_tokens; Google GenAI's
+    output_tokens is candidates_token_count plus thoughts_token_count. Therefore
+    output_includes_reasoning is True for those integrations when usage is known.
+    Other providers have no proven reasoning breakdown and use None. Never add
+    reasoning_tokens to output_tokens when calculating a total.
+    """
+
+    text: str
+    finish_reason: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    reasoning_tokens: int | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    max_output_tokens: int | None = None
+    output_includes_reasoning: bool | None = None
+
+
+class LLMEmptyResponse(ProposalError):
+    """An empty completion with the metadata available from the provider."""
+
+    def __init__(self, result: LLMResult):
+        self.result = result
+        details = []
+        finish = (re.sub(r"[^A-Za-z0-9_.-]", "", result.finish_reason)[:32]
+                  if isinstance(result.finish_reason, str) else "")
+        if finish:
+            details.append(f"finish_reason={finish}")
+        for key in ("output_tokens", "reasoning_tokens", "max_output_tokens"):
+            value = getattr(result, key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                details.append(f"{key}={value}")
+        reason = EMPTY_RESPONSE_REASON
+        if details:
+            reason += " [" + ", ".join(details) + "]"
+        if finish.lower() in {"length", "max_tokens"}:
+            reason += "; raise LLM_MAX_OUTPUT_TOKENS to allow a longer completion"
+        super().__init__(reason)
+
+
+def _usage_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _dict(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _message_text(msg: object) -> str:
+    try:
+        return _content_to_text(getattr(msg, "content", ""))
+    except Exception:
+        return ""
+
+
+def _message_info(msg: object, model: str | None, latency_ms: int, max_tokens: int | None) -> LLMResult:
+    """Read only known LangChain metadata shapes; malformed metadata is ignored."""
+    try:
+        metadata = _dict(getattr(msg, "response_metadata", None))
+        usage = _dict(getattr(msg, "usage_metadata", None))
+        raw_usage = _dict(metadata.get("token_usage") or metadata.get("usage"))
+        finish = next((metadata[key] for key in ("finish_reason", "stop_reason", "finishReason")
+                       if isinstance(metadata.get(key), str) and metadata[key]), None)
+        if finish:
+            finish = re.sub(r"[^A-Za-z0-9_.-]", "", finish.lower())[:32] or None
+        input_tokens = _usage_int(usage.get("input_tokens"))
+        output_tokens = _usage_int(usage.get("output_tokens"))
+        reasoning = _usage_int(_dict(usage.get("output_token_details")).get("reasoning"))
+        if input_tokens is None:
+            input_tokens = _usage_int(raw_usage.get("prompt_tokens"))
+            if input_tokens is None:
+                input_tokens = _usage_int(raw_usage.get("input_tokens"))
+        if output_tokens is None:
+            output_tokens = _usage_int(raw_usage.get("completion_tokens"))
+            if output_tokens is None:
+                output_tokens = _usage_int(raw_usage.get("output_tokens"))
+        if reasoning is None:
+            reasoning = _usage_int(_dict(raw_usage.get("completion_tokens_details")).get("reasoning_tokens"))
+        response_model = metadata.get("model_name") or metadata.get("model")
+        if not isinstance(response_model, str) or not response_model:
+            response_model = model if isinstance(model, str) else None
+        provider = metadata.get("model_provider")
+        if not isinstance(provider, str):
+            provider = _provider_of(model) if isinstance(model, str) else None
+        includes_reasoning = True if output_tokens is not None and provider in {"openai", "google_genai"} else None
+        return LLMResult(
+            text=_message_text(msg),
+            finish_reason=finish,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning,
+            model=response_model,
+            latency_ms=latency_ms,
+            max_output_tokens=_usage_int(max_tokens),
+            output_includes_reasoning=includes_reasoning,
+        )
+    except Exception:
+        return LLMResult(
+            text=_message_text(msg),
+            model=model if isinstance(model, str) else None,
+            latency_ms=latency_ms,
+            max_output_tokens=_usage_int(max_tokens),
+        )
+
+
+async def llm_complete_with_info(client: "LLMClient", prompt: str) -> LLMResult:
+    """Support existing clients that implement complete() only."""
+    method = getattr(client, "complete_with_info", None)
+    if callable(method):
+        return await method(prompt)
+    start = time.monotonic()
+    text = await client.complete(prompt)
+    return LLMResult(text=text, latency_ms=int((time.monotonic() - start) * 1000))
 
 
 def parse_proposal(text: str) -> FixProposal:
@@ -423,7 +544,14 @@ class LangChainLLM:
         self._provider = _provider_of(model)
         self._chat = None
 
+    @property
+    def max_output_tokens(self) -> int | None:
+        return self._max_tokens
+
     async def complete(self, prompt: str) -> str:
+        return (await self.complete_with_info(prompt)).text
+
+    async def complete_with_info(self, prompt: str) -> LLMResult:
         if self._chat is None:
             factory = init_chat_model
             if factory is None:
@@ -441,6 +569,7 @@ class LangChainLLM:
         if self._provider == "google_genai":
             _disable_google_client_retries(self._chat)
         logger.debug("llm request: prompt_chars=%d", len(prompt))
+        started = time.monotonic()
         try:
             msg = await asyncio.wait_for(self._chat.ainvoke(prompt), timeout=self._timeout_s)
         except Exception as exc:
@@ -448,6 +577,6 @@ class LangChainLLM:
             if transient is None:
                 raise
             raise transient from None
-        text = _content_to_text(msg.content)
-        logger.debug("llm response: chars=%d", len(text))
-        return text
+        result = _message_info(msg, self._model_name, int((time.monotonic() - started) * 1000), self._max_tokens)
+        logger.debug("llm response: chars=%d", len(result.text))
+        return result
