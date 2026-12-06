@@ -140,4 +140,3 @@ def validate_artifacts(case: Case) -> None:
         isinstance(name, str) for name in baseline["passed"]
     ):
         raise CaseError("baseline_passing.json must contain a passed string list")
-
