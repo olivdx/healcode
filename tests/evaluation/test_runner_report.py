@@ -148,6 +148,16 @@ async def test_fake_run_stores_diff_by_default_and_can_omit_it(tmp_path):
     with pytest.warns(RuntimeWarning):
         private = await run_one(item, replace(options, no_store_diffs=True), "fixed", script)
     assert private["outcome"] == "passed" and "patch_diff" not in private
+    with pytest.warns(RuntimeWarning):
+        kept = await run_one(item, replace(options, keep_workdir=True), "fixed", script)
+    workdir = Path(kept["workdir"])
+    try:
+        assert (workdir / "worktrees").is_dir()
+        assert any((path / "mathops.py").is_file() for path in (workdir / "worktrees").iterdir())
+    finally:
+        import shutil
+
+        shutil.rmtree(workdir)
 
 
 def test_missing_usage_makes_cost_unknown_and_diff_stats_are_stable():

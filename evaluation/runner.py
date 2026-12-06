@@ -243,7 +243,8 @@ async def run_one(item: PlannedRun, options: RunOptions, version: str,
                 row["first_attempt_pass"] = outcome == "passed" and loop_result.attempts_recorded == 1
             return row
         finally:
-            await asyncio.to_thread(workspace.remove_worktree, job_id)
+            if not options.keep_workdir:
+                await asyncio.to_thread(workspace.remove_worktree, job_id)
     except Exception as exc:
         # Never persist exception text: providers may include keys, prompts or code.
         row["outcome"] = "harness_error"
