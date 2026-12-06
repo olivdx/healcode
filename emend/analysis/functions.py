@@ -124,7 +124,7 @@ class FunctionLocator:
 
     def __init__(self, languages: dict[str, object] | None = None):
         if languages is None:
-            languages = load_languages()
+            languages = _load_languages()
         self._languages = dict(languages)
 
     @property
