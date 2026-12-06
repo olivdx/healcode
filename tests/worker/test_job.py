@@ -984,7 +984,7 @@ def test_llm_defer_delay_is_clamped(retry_after, delay):
     assert llm_defer_delay(retry_after) == delay
 
 
-# -- LLM timeouts consume an attempt ------------------------------------------------
+# -- LLM call timeouts defer without consuming an attempt ---------------------------
 
 
 def _timed_out(n=300):
@@ -1005,34 +1005,40 @@ async def _set_max_attempts(session_factory, group, n):
         await s.commit()
 
 
-async def test_first_timeout_records_attempt_and_defers(session_factory, make_deps):
+async def test_first_timeout_defers_without_recording_attempt(session_factory, make_deps):
     job_id, _ = await _seed(session_factory)
     deps = make_deps([_timed_out(300)])
     with pytest.raises(Deferred) as ei:
         await run_fix_job(job_id, deps)
-    assert ei.value.delay_s == 60
+    assert ei.value.delay_s == llm_defer_delay(None) == 60
     job, grp, attempts = await _load(session_factory, job_id)
-    assert job.state == JobState.QUEUED and job.attempts == 1
-    assert [a.n for a in attempts] == [1]
-    assert attempts[0].error == "LLM timed out after 300s"
-    assert attempts[0].proposal is None and attempts[0].patch_diff is None
+    assert job.state == JobState.QUEUED and job.attempts == 0
+    assert attempts == []
     assert grp.status == GroupStatus.fixing
 
 
-async def test_timeout_on_last_attempt_ends_needs_human(session_factory, make_deps):
+async def test_timeouts_after_patch_failure_keep_deferring(session_factory, make_deps):
     job_id, group = await _seed(session_factory)
     await _set_max_attempts(session_factory, group, 2)
-    deps = make_deps([_timed_out(300), _timed_out(300)])
-    with pytest.raises(Deferred):
+    deps = make_deps([BAD_SEARCH, _timed_out(300)])
+    with pytest.raises(Deferred) as first:
         await run_fix_job(job_id, deps)
-    deps.llm = type(deps.llm)([_timed_out(300)])
-    assert await run_fix_job(job_id, deps) == JobState.NEEDS_HUMAN
+    assert first.value.delay_s == llm_defer_delay(None)
     job, grp, attempts = await _load(session_factory, job_id)
-    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
-    assert job.failure_reason == (
-        "LLM timed out 2 times (timeout 300s); consider a faster model or a larger LLM_TIMEOUT_S"
-    )
-    assert job.finished_at is not None and grp.status == GroupStatus.open
+    assert job.state == JobState.QUEUED and job.attempts == 1
+    assert [a.n for a in attempts] == [1]
+    assert "search text not found" in attempts[0].error
+    assert grp.status == GroupStatus.fixing
+
+    deps.llm = type(deps.llm)([_timed_out(300)])
+    with pytest.raises(Deferred) as second:
+        await run_fix_job(job_id, deps)
+    assert second.value.delay_s == llm_defer_delay(None)
+    job, grp, attempts = await _load(session_factory, job_id)
+    assert job.state == JobState.QUEUED and job.attempts == 1
+    assert [a.n for a in attempts] == [1]
+    assert job.failure_reason is None and job.finished_at is None
+    assert grp.status == GroupStatus.fixing
     assert not _worktree(deps, job_id).exists()
 
 
@@ -1046,7 +1052,7 @@ async def test_overload_does_not_consume_attempt(session_factory, make_deps):
     assert job.attempts == 0 and attempts == []
 
 
-async def test_timeout_then_success_resumes_at_next_attempt(session_factory, make_deps):
+async def test_timeout_then_success_uses_first_attempt(session_factory, make_deps):
     job_id, _ = await _seed(session_factory)
     deps = make_deps([_timed_out()])
     with pytest.raises(Deferred):
@@ -1054,19 +1060,21 @@ async def test_timeout_then_success_resumes_at_next_attempt(session_factory, mak
     deps.llm = type(deps.llm)([GOOD_FIX])
     assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
     job, _, attempts = await _load(session_factory, job_id)
-    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
-    assert attempts[1].error is None
-    assert "previous_attempt_error" not in deps.llm.prompts[0]
+    assert job.attempts == 1 and [a.n for a in attempts] == [1]
+    assert attempts[0].error is None
+    assert "<previous_attempt_error>" not in deps.llm.prompts[0]
     assert "timed out" not in deps.llm.prompts[0]
 
 
-async def test_previous_error_skips_timeout_attempts(session_factory, make_deps):
+async def test_patch_error_before_timeout_is_preserved_on_resume(session_factory, make_deps):
     job_id, _ = await _seed(session_factory)
     deps = make_deps([BAD_SEARCH, _timed_out()])
     with pytest.raises(Deferred):
         await run_fix_job(job_id, deps)
     deps.llm = type(deps.llm)([GOOD_FIX])
     assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
     prompt = deps.llm.prompts[0]
     assert "search text not found" in prompt  # the real patch error is still fed back
     assert "timed out" not in prompt

@@ -316,5 +316,6 @@ async def test_transient_error_has_no_context_and_carries_timeout(monkeypatch):
     monkeypatch.setattr(llm_mod, "init_chat_model", lambda m, **kw: Chat())
     with pytest.raises(LLMTemporarilyUnavailable) as ei:
         await LangChainLLM("x:y", timeout_s=0.01).complete("p")
-    assert ei.value.__context__ is None and ei.value.__cause__ is None
+    assert ei.value.__cause__ is None and ei.value.__suppress_context__ is True
     assert ei.value.timeout_s == 0.01
+    assert "timed out after 0.01s" in str(ei.value)

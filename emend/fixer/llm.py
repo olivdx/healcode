@@ -286,12 +286,20 @@ class LLMTemporarilyUnavailable(Exception):
     """
 
     def __init__(
-        self, retry_after_s: float | None, reason: str, kind: str = "unavailable"
+        self,
+        retry_after_s: float | None,
+        reason: str,
+        kind: str = "unavailable",
+        timeout_s: float | None = None,
     ) -> None:
+        if kind == "timed out" and timeout_s is not None:
+            suffix = f"; timed out after {timeout_s:g}s"
+            reason = reason[:_MAX_LLM_REASON - len(suffix)] + suffix
         super().__init__(reason)
         self.retry_after_s = retry_after_s
         self.reason = reason
         self.kind = kind
+        self.timeout_s = timeout_s
 
 
 RATE_LIMITED = "rate limited"
@@ -415,7 +423,9 @@ def _safe_first_line(exc: BaseException) -> str:
     return line
 
 
-def classify_llm_error(exc: BaseException) -> LLMTemporarilyUnavailable | None:
+def classify_llm_error(
+    exc: BaseException, timeout_s: float | None = None
+) -> LLMTemporarilyUnavailable | None:
     """Map a provider exception to ``LLMTemporarilyUnavailable``, or None if not transient.
 
     Duck-typed on exception class names and ``status_code``/``code``/``status``
@@ -439,7 +449,12 @@ def classify_llm_error(exc: BaseException) -> LLMTemporarilyUnavailable | None:
             break
     detail = _safe_first_line(culprit)
     reason = f"{kind} ({type(culprit).__name__}" + (f": {detail})" if detail else ")")
-    return LLMTemporarilyUnavailable(retry_after, reason[:_MAX_LLM_REASON], kind)
+    return LLMTemporarilyUnavailable(
+        retry_after,
+        reason[:_MAX_LLM_REASON],
+        kind,
+        timeout_s=timeout_s if kind == TIMED_OUT else None,
+    )
 
 
 # -- LangChain wrapper ------------------------------------------------------------
@@ -533,6 +548,19 @@ class LangChainLLM:
         self._provider = _provider_of(model)
         self._timeout_s = timeout_s
         self._chat = None
+        self._warned_retry_gap = False
+        self._warn_retry_gap()
+
+    def _warn_retry_gap(self) -> None:
+        if self._warned_retry_gap or self._provider in {"openai", "anthropic", "google_genai"}:
+            return
+        model = self._model_name
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", model) or any(
+            pattern.search(model) for pattern in _SECRET_RES
+        ) or model.lower().startswith(("http:", "https:")):
+            model = "<redacted>"
+        logger.warning("LLM retries cannot be disabled for model %s", model)
+        self._warned_retry_gap = True
 
     def configure(self, model: str, api_key: str | None, base_url: str | None = None) -> None:
         """Point the next call at another model, key, or base URL. Keeps the timeout."""
@@ -543,6 +571,7 @@ class LangChainLLM:
         self._base_url = base_url
         self._provider = _provider_of(model)
         self._chat = None
+        self._warn_retry_gap()
 
     @property
     def max_output_tokens(self) -> int | None:
@@ -557,6 +586,8 @@ class LangChainLLM:
             if factory is None:
                 from langchain.chat_models import init_chat_model as factory
             kwargs = dict(_no_retry_kwargs(self._provider))
+            if self._provider in {"openai", "anthropic", "google_genai"}:
+                kwargs["timeout"] = self._timeout_s
             if self._api_key:
                 key_arg = "google_api_key" if self._provider == "google_genai" else "api_key"
                 kwargs[key_arg] = self._api_key
@@ -573,7 +604,7 @@ class LangChainLLM:
         try:
             msg = await asyncio.wait_for(self._chat.ainvoke(prompt), timeout=self._timeout_s)
         except Exception as exc:
-            transient = classify_llm_error(exc)
+            transient = classify_llm_error(exc, timeout_s=self._timeout_s)
             if transient is None:
                 raise
             raise transient from None

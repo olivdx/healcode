@@ -115,10 +115,10 @@ Every transition is a **conditional UPDATE** (`WHERE state = <expected>`), so a 
 | Situation | Behaviour |
 |---|---|
 | Project locked by another job | arq `Retry(defer=30s)`; job stays `QUEUED`. |
-| LLM 429 / 503 / 529 / timeout | Job → `QUEUED`, no attempt consumed, `Retry(defer=…)` using the provider's suggested delay, clamped to 10–600 s (default 60 s). |
-| Still deferred at arq try 80 | Job `CANCELLED` ("deferred too long"), group reopened. |
-| Worker cancelled (shutdown, arq `job_timeout` 1800 s) | Job `FAILED` "cancelled or timed out" (shielded update, 10 s cap). |
+| LLM 429 / 503 / 529 / timeout of one LLM call | Job → `QUEUED`, no `JobAttempt` recorded and no attempt consumed; `Retry(defer=…)` uses the provider's suggested delay, clamped to 10–600 s (default 60 s). |
+| Still deferred at arq try 80 | Job `CANCELLED` ("deferred too long"), group reopened. At the default 60 s delay, repeated deferrals can span more than an hour; provider delays up to 600 s can span several hours. |
+| Worker cancelled (shutdown or arq whole-job `job_timeout` 1800 s) | This is separate from an LLM call timeout: job `FAILED` "cancelled or timed out" (shielded update, 10 s cap). |
 | Worker died hard mid-job | On arq's next try the job is marked `FAILED` "worker interrupted" and its worktree removed. |
 | Patch/proposal/syntax error | Counts as an attempt; worktree reset; error fed back to the LLM; after `max_attempts` → `NEEDS_HUMAN`. |
 
-LLM client libraries are configured with **retries disabled** (LangChain, the Google client, Anthropic and OpenAI SDKs), so one call sends exactly one request and Emend alone decides when to retry.
+For OpenRouter, Google GenAI, Anthropic and OpenAI, client retries are disabled so one call sends one request and Emend decides when to retry. Other providers may keep library retries; the worker logs one warning per LLM instance when it cannot disable them.

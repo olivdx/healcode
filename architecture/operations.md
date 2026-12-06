@@ -28,7 +28,7 @@ All configuration comes from environment variables (`.env` under docker compose;
 | Anthropic | `anthropic:<model>` | |
 | OpenAI | `openai:<model>` | |
 
-For all four, client-side retries are disabled and transient failures defer the job (see [flows.md](flows.md#5-retries-deferrals-and-recovery)). Other providers work through LangChain but keep their library's own retry behaviour. The per-call LLM timeout is currently **120 s**.
+For these four provider routes, client-side retries are disabled and transient failures defer the job (see [flows.md](flows.md#5-retries-deferrals-and-recovery)). Other providers may keep their library's retry behaviour; the worker logs one warning per LLM instance when it cannot disable retries. The worker's per-call timeout comes from `LLM_TIMEOUT_S` (default **300 s**); the `LangChainLLM` constructor's 120 s default applies only when used directly.
 
 ## Limits and timeouts
 
@@ -40,6 +40,8 @@ For all four, client-side retries are disabled and transient failures defer the 
 | arq job timeout / max tries | 1 800 s / 80 |
 | Project lock TTL | 1 920 s |
 | Git network / local operation timeout | 900 s / 120 s |
+| `LLM_TIMEOUT_S` | Per-call timeout; default 300 s from Settings |
+| `LLM_MAX_OUTPUT_TOKENS` | Output budget; default 4096 from Settings, not controlled by the `/app/ai` page |
 | LLM deferral delay | provider hint clamped to 10–600 s, default 60 s |
 
 ## Running locally
@@ -66,4 +68,4 @@ Useful commands: `make test` (pytest), `docker compose logs -f worker`, `docker 
 | UI | Done | Web setup, login, admin UI |
 | 2 | Planned | Sentry ingest (signed webhooks, event fetch, PR link back to the issue) |
 | 3 | Planned | Verification through the repository's CI on the draft PR |
-| 4 | Planned | GitHub webhooks for PR merged/closed, configurable LLM timeout, periodic reaper for stuck jobs, Postgres CI |
+| 4 | Planned | GitHub webhooks for PR merged/closed, periodic reaper for stuck jobs, Postgres CI |
