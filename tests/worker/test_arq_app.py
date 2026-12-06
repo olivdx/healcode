@@ -219,7 +219,8 @@ async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path, caplo
             if record.message.startswith("worker config ")
         ]
         assert config_logs == [
-            "worker config context_mode=window related_context=off function_analyzer=unavailable"
+            "worker config context_mode=window related_context=off "
+            "function_analyzer=unavailable function_languages=none"
         ]
         assert not any(".py" in message or "=" not in message for message in config_logs)
     finally:

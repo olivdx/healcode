@@ -91,14 +91,16 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     function_analyzer = None
     if CONTEXT_MODE == "function":
         try:
-            function_analyzer = await asyncio.to_thread(_build_function_analyzer)
+            function_analyzer = _build_function_analyzer()
         except Exception:
             logger.warning("function context analyzer unavailable; using line windows")
     logger.info(
-        "worker config context_mode=%s related_context=%s function_analyzer=%s",
+        "worker config context_mode=%s related_context=%s function_analyzer=%s "
+        "function_languages=%s",
         "function" if function_analyzer is not None else "window",
         "usage" if RELATED_CONTEXT == "usage" else "off",
         "ready" if function_analyzer is not None else "unavailable",
+        ",".join(function_analyzer.supported_languages) if function_analyzer else "none",
     )
     ctx["deps"] = WorkerDeps(
         session_factory=session_factory,
@@ -123,13 +125,9 @@ async def on_startup(ctx: dict[str, Any]) -> None:
 
 
 def _build_function_analyzer():
-    from ai.workflows.config import LanguageConfig, SecurityConfig
-    from ai.workflows.enhanced_parsers import MultiLanguageFunctionAnalyzer
+    from emend.analysis.functions import build_default_locator
 
-    return MultiLanguageFunctionAnalyzer(
-        SecurityConfig(enable_sandboxing=False),
-        LanguageConfig(),
-    )
+    return build_default_locator()
 
 
 async def on_shutdown(ctx: dict[str, Any]) -> None:

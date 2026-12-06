@@ -264,27 +264,22 @@ print("ok")
 
 
 def test_real_analyzer_uses_function_range_from_non_main_thread(tmp_path):
-    pytest.importorskip("tree_sitter")
+    from emend.analysis.functions import build_default_locator
+
     source = "module_value = 1\n\ndef target(value):\n    return value + 1\n\n" + _lines(200)
     _write(tmp_path, "app.py", source)
 
-    def make_analyzer():
-        from ai.workflows.config import LanguageConfig, SecurityConfig
-        from ai.workflows.enhanced_parsers import MultiLanguageFunctionAnalyzer
-
-        return MultiLanguageFunctionAnalyzer(
-            SecurityConfig(enable_sandboxing=False), LanguageConfig()
-        )
-
     with ThreadPoolExecutor(max_workers=1) as pool:
-        analyzer = pool.submit(make_analyzer).result()
-        ctx = pool.submit(
-            build_context_with_analyzer,
+        analyzer = pool.submit(build_default_locator).result()
+        result = pool.submit(
+            build_context_ex,
             tmp_path,
             [Frame(filename="app.py", lineno=4)],
             analyzer,
         ).result()
 
-    assert "### app.py (lines 3-4)" in ctx
-    assert "return value + 1" in ctx
-    assert "line1" not in ctx
+    assert "### app.py (lines 3-4)" in result.text
+    assert "return value + 1" in result.text
+    assert "line1" not in result.text
+    assert result.pieces[0].kind == "function"
+    assert result.pieces[0].function_name == "target"
