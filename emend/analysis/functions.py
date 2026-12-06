@@ -154,8 +154,6 @@ class FunctionLocator:
 
 
 def _load_languages() -> dict[str, object]:
-    from tree_sitter import Language
-
     loaders = (
         ("javascript", "tree_sitter_javascript", "language"),
         ("typescript", "tree_sitter_typescript", "language_typescript"),
@@ -165,6 +163,7 @@ def _load_languages() -> dict[str, object]:
     for kind, module_name, attr in loaders:
         try:
             from importlib import import_module
+            from tree_sitter import Language
 
             result[kind] = Language(getattr(import_module(module_name), attr)())
         except Exception as exc:

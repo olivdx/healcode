@@ -73,6 +73,16 @@ def test_bad_inputs_return_none(locator):
     assert locator.analyze_function_at_line(deep, "a.py", 1) is None
 
 
+def test_missing_tree_sitter_grammars_leave_python_available(monkeypatch):
+    import emend.analysis.functions as functions
+
+    monkeypatch.setattr(functions, "_load_languages", lambda: {})
+    locator = functions.build_default_locator()
+    assert locator.supported_languages == ("python",)
+    assert locator.analyze_function_at_line("def f(): pass", "a.py", 1).name == "f"
+    assert locator.analyze_function_at_line("function f() {}", "a.js", 1) is None
+
+
 def test_shared_locator_concurrent(locator):
     samples = [
         ("def f():\n    return 1", "a.py", 2),
