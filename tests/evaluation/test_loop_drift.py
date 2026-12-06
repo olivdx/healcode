@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from emend.db.models import ErrorEvent as EventRow, ErrorGroup, GroupStatus, Project
+from emend.db.models import GUARDRAIL_DEFAULTS
 from emend.domain.error_event import ErrorEvent, Frame
 from emend.fixer.llm import LLMTemporarilyUnavailable
 from emend.worker.job import _JobRun
@@ -175,6 +176,9 @@ async def test_spy_uses_production_building_blocks(tmp_path, monkeypatch):
 
 
 def test_production_patch_loop_tripwire():
+    assert LoopOptions().max_attempts == GUARDRAIL_DEFAULTS["max_attempts"]
+    assert LoopOptions().max_files == GUARDRAIL_DEFAULTS["max_files"]
+    assert LoopOptions().max_diff_lines == GUARDRAIL_DEFAULTS["max_diff_lines"]
     via_inspect = hashlib.sha256(re.sub(
         r"\s+", " ", inspect.getsource(_JobRun._patch_loop)).strip().encode()).hexdigest()
     assert production_loop_hash() == via_inspect

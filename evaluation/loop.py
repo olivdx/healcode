@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from emend.domain.error_event import ErrorEvent, Frame
 from emend.domain.paths import UnsafePathError, apply_path_mappings, guarded_path, normalize_frame_path
+from emend.db.models import GUARDRAIL_DEFAULTS
 from emend.fixer.context import build_context_ex
 from emend.fixer.llm import (
     FixProposal, LLMEmptyResponse, LLMResult, LLMTemporarilyUnavailable,
@@ -55,9 +56,9 @@ def select_frames(event: ErrorEvent, worktree: Path,
 
 @dataclass(frozen=True)
 class LoopOptions:
-    max_attempts: int = 3  # Project.guardrail defaults, mirrored by tripwire review.
-    max_files: int = 10
-    max_diff_lines: int = 200
+    max_attempts: int = GUARDRAIL_DEFAULTS["max_attempts"]
+    max_files: int = GUARDRAIL_DEFAULTS["max_files"]
+    max_diff_lines: int = GUARDRAIL_DEFAULTS["max_diff_lines"]
     max_context_chars: int = 60_000
     max_deferrals: int = 5
 
