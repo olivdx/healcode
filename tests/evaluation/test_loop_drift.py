@@ -186,3 +186,15 @@ def test_tripwire_update_tool_writes_reviewed_hash_to_copy(tmp_path):
     copy.write_text(source.read_text().replace(PRODUCTION_PATCH_LOOP_SHA256, "0" * 64))
     assert production_loop_hash() in update_hash_file(copy)
     assert PRODUCTION_PATCH_LOOP_SHA256 in copy.read_text()
+
+
+@pytest.mark.asyncio
+async def test_unexpected_script_exhaustion_keeps_call_count_without_provider_text(tmp_path):
+    ws = _worktree(tmp_path / "exhausted")
+    llm = ScriptedLLM([{"text": "not json"}])
+    result = await run_patch_loop(ws, ws.root, EVENT, llm, configuration("window"),
+                                  LoopOptions())
+    assert result.outcome == "harness_error"
+    assert result.llm_calls == 2 and result.attempts_recorded == 1
+    assert result.attempt_info[-1]["error_class"] == "RuntimeError"
+    assert "prompt" not in str(result.attempt_info)

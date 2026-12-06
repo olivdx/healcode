@@ -207,6 +207,12 @@ async def run_patch_loop(
             error_kind = _failure_kind(exc)
             error_class = type(exc).__name__
             await asyncio.to_thread(workspace.reset, worktree)
+        except Exception as exc:
+            # Production execute() fails the job without recording this attempt.
+            # Keep only the exception class; provider text can contain secrets.
+            result.attempt_info.append(_info(llm_result, n, type(exc).__name__))
+            result.outcome = "harness_error"
+            return result
         result.attempt_info.append(_info(llm_result, n, error_class))
         result.attempts_recorded = n
         if error is None:
