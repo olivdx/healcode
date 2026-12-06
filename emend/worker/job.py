@@ -24,7 +24,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from emend.config import RELATED_CONTEXT, related_layers
+from emend.config import IMPACT_NOTE, RELATED_CONTEXT, related_layers
 from emend.db.models import (
     ACTIVE_JOB_STATES,
     ErrorEvent as ErrorEventRow,
@@ -49,6 +49,7 @@ from emend.fixer.llm import (
     FixProposal,
     LLMClient,
     LLMEmptyResponse,
+    LLMResult,
     LLMTemporarilyUnavailable,
     ProposalError,
     build_prompt,
@@ -80,6 +81,10 @@ _INTERRUPTIBLE_STATES = frozenset(ACTIVE_JOB_STATES - {JobState.QUEUED})
 _KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError, AppConfigError, LLMConfigError)
 CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
+_IMPACT_REASONS = frozenset({
+    "ok", "off", "no_diff", "timeout", "llm_error", "invalid_output",
+    "sanitize_error", "cancelled_n/a",
+})  # cancelled_n/a is reserved: cancellation propagates without a log line.
 
 
 # -- locking -----------------------------------------------------------------
@@ -335,8 +340,11 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _render_body(job_id: UUID, proposal: FixProposal, attempts: int, error_title: str) -> str:
-    return "\n".join(
+def _render_body(
+    job_id: UUID, proposal: FixProposal, attempts: int, error_title: str,
+    impact_note: str | None = None,
+) -> str:
+    body = "\n".join(
         [
             f"## Emend: {error_title}",
             "",
@@ -356,6 +364,7 @@ def _render_body(job_id: UUID, proposal: FixProposal, attempts: int, error_title
             f"Emend job: `{job_id}`",
         ]
     )
+    return body if not impact_note else body + "\n\n" + impact_note
 
 
 class _JobRun:
@@ -471,6 +480,78 @@ class _JobRun:
                 )
             ).scalar_one_or_none()
             return done, last
+
+    async def _successful_patch_diff(self, attempt: int) -> str | None:
+        """Read only the diff recorded for the final, successful attempt."""
+        async with self.deps.session_factory() as s:
+            return (
+                await s.execute(
+                    select(JobAttempt.patch_diff)
+                    .where(JobAttempt.job_id == self.job_id,
+                           JobAttempt.n == attempt,
+                           JobAttempt.error.is_(None))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+    async def _impact_note(
+        self, event: ErrorEvent, proposal: FixProposal, attempt: int
+    ) -> str | None:
+        """One optional call, isolated from attempts and transient deferral.
+
+        Reasons are the closed _IMPACT_REASONS enum. cancelled_n/a is intentionally
+        never emitted because CancelledError must propagate to the worker.
+        """
+        started = time.monotonic()
+        note: str | None = None
+        reply: LLMResult | None = None
+        reason = "off"
+        if IMPACT_NOTE == "on":
+            async def step() -> tuple[str | None, str, LLMResult | None]:
+                from emend.analysis.impact import (
+                    build_impact_prompt, diff_paths_are_safe, parse_impact_note,
+                    render_impact_note,
+                )
+
+                assert self.worktree is not None
+                diff = await self._successful_patch_diff(attempt)
+                if not diff or not await asyncio.to_thread(
+                    diff_paths_are_safe, self.worktree, diff,
+                    [edit.path for edit in proposal.edits],
+                ):
+                    return None, "no_diff", None
+                prompt = await asyncio.to_thread(build_impact_prompt, diff, event)
+                result = await llm_complete_with_info(self.deps.llm, prompt)
+                try:
+                    parsed = await asyncio.to_thread(parse_impact_note, result.text)
+                except Exception:
+                    return None, "invalid_output", result
+                try:
+                    rendered = await asyncio.to_thread(render_impact_note, parsed)
+                except Exception:
+                    return None, "sanitize_error", result
+                return rendered, "ok", result
+
+            try:
+                note, reason, reply = await asyncio.wait_for(step(), timeout=60.0)
+            except asyncio.TimeoutError:
+                reason = "timeout"
+            except Exception:
+                reason = "llm_error"
+        if reason not in _IMPACT_REASONS:
+            note, reason = None, "llm_error"
+
+        def count(value: object) -> int | str:
+            return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else "-"
+
+        logger.info(
+            "impact job=%s status=%s reason=%s in=%s out=%s ms=%s",
+            self.job_id, "ok" if note else "skipped", reason,
+            count(reply.input_tokens if isinstance(reply, LLMResult) else None),
+            count(reply.output_tokens if isinstance(reply, LLMResult) else None),
+            count(int((time.monotonic() - started) * 1000)),
+        )
+        return note
 
     async def _latest_event(self) -> ErrorEventRow | None:
         async with self.deps.session_factory() as s:
@@ -642,6 +723,7 @@ class _JobRun:
         if project.mode == ProjectMode.branch_only:
             return await self._finish(JobState.BRANCH_PUSHED, GroupStatus.branch_pushed)
 
+        impact_note = await self._impact_note(event, proposal, attempts)
         try:
             pr_url = await self.deps.provider.open_pull_request(
                 project.github_installation_id,
@@ -649,7 +731,7 @@ class _JobRun:
                 head=self.branch,
                 base=project.base_branch,
                 title=f"Emend: {title[:80]}",
-                body=_render_body(self.job_id, proposal, attempts, title[:200]),
+                body=_render_body(self.job_id, proposal, attempts, title[:200], impact_note),
                 labels=list(PR_LABELS),
             )
         except Exception as exc:

@@ -39,10 +39,11 @@ def test_sanitize_note_text_drops_reference_links_encoded_urls_and_html():
 
 
 def test_sanitize_note_text_handles_long_lines_without_newline_or_markup():
-    cleaned = sanitize_note_text("x" * 10_000 + "\n@team #456")
+    cleaned = sanitize_note_text("x" * 10_000 + "\n@team #456 repo#789")
     assert len(cleaned) < 10_100
     assert "\n" not in cleaned
     assert "@\u200bteam" in cleaned and "#\u200b456" in cleaned
+    assert "repo\\#\u200b789" in cleaned
 
 
 def _valid_note(**changes):

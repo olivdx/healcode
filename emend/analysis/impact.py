@@ -198,5 +198,5 @@ def sanitize_note_text(value: str) -> str:
     value = _URL.sub(" ", value)
     value = " ".join(value.split())
     value = re.sub(r"(?<!\w)@(?=[\w-])", "@\u200b", value)
-    value = re.sub(r"(?<!\w)#(?=\d+\b)", "#\u200b", value)
+    value = re.sub(r"#(?=\d+\b)", "#\u200b", value)
     return _MARKDOWN_CONTROL.sub(r"\\\1", value)
