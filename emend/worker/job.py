@@ -43,6 +43,7 @@ from emend.domain.paths import (
     guarded_path,
     normalize_frame_path,
 )
+from emend.domain.text_safety import sanitize_inline_text, sanitize_plain_text
 from emend.fixer.context import build_context_ex
 from emend.fixer.ai_config import LLMConfigError
 from emend.fixer.llm import (
@@ -83,8 +84,8 @@ CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
 _IMPACT_REASONS = frozenset({
     "ok", "off", "no_diff", "timeout", "llm_error", "invalid_output",
-    "sanitize_error", "cancelled_n/a",
-})  # cancelled_n/a is reserved: cancellation propagates without a log line.
+    "sanitize_error",
+})
 
 
 # -- locking -----------------------------------------------------------------
@@ -346,13 +347,13 @@ def _render_body(
 ) -> str:
     body = "\n".join(
         [
-            f"## Emend: {error_title}",
+            f"## Emend: {sanitize_inline_text(error_title, max_len=200)}",
             "",
             "### Root cause",
-            proposal.root_cause,
+            sanitize_inline_text(proposal.root_cause, max_len=600),
             "",
             "### Summary",
-            proposal.summary,
+            sanitize_inline_text(proposal.summary, max_len=1000),
             "",
             f"Attempts: {attempts}",
             "",
@@ -499,8 +500,8 @@ class _JobRun:
     ) -> str | None:
         """One optional call, isolated from attempts and transient deferral.
 
-        Reasons are the closed _IMPACT_REASONS enum. cancelled_n/a is intentionally
-        never emitted because CancelledError must propagate to the worker.
+        Reasons are the closed _IMPACT_REASONS enum. Cancellation propagates
+        without a log line.
         """
         started = time.monotonic()
         note: str | None = None
@@ -714,7 +715,8 @@ class _JobRun:
         await self._transition(JobState.PUSHING)
         title = self.group.title
         await asyncio.to_thread(
-            self.workspace.commit_all, self.worktree, f"fix: {title[:60]} (emend)"
+            self.workspace.commit_all, self.worktree,
+            f"fix: {sanitize_plain_text(title, max_len=60)} (emend)"
         )
         await asyncio.to_thread(self.workspace.push, self.worktree, self.branch)
         # Record the branch only once it exists on the remote (kept for humans on failure).
@@ -730,7 +732,7 @@ class _JobRun:
                 project.repo_full_name,
                 head=self.branch,
                 base=project.base_branch,
-                title=f"Emend: {title[:80]}",
+                title=f"Emend: {sanitize_inline_text(title, max_len=80)}",
                 body=_render_body(self.job_id, proposal, attempts, title[:200], impact_note),
                 labels=list(PR_LABELS),
             )

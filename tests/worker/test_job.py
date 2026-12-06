@@ -213,6 +213,39 @@ async def test_happy_path_opens_draft_pr(session_factory, make_deps, remote_repo
     assert "max(len(xs)" not in _remote_file(remote_repo_path, "main", "app.py")
 
 
+async def test_hostile_title_cannot_inject_real_git_commit_trailers(
+    session_factory, make_deps, remote_repo_path
+):
+    job_id, group = await _seed(session_factory)
+    hostile = (
+        "x\n\nCo-authored-by: A <a@b.c>\nSigned-off-by: B <b@c.d> "
+        "@org/admins #123 \u202e\u200b"
+    )
+    async with session_factory() as session:
+        await session.execute(
+            update(ErrorGroup).where(ErrorGroup.id == group.id).values(title=hostile)
+        )
+        await session.commit()
+
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    pr = deps.provider.prs[0]
+    assert pr["title"].startswith("Emend: x Co-authored-by:")
+    assert "\n" not in pr["title"] and "@org" not in pr["title"]
+    assert "#123" not in pr["title"] and "\u202e" not in pr["title"]
+    assert "\n" not in pr["body"].splitlines()[0]
+
+    message = subprocess.run(
+        ["git", "log", "-1", "--format=%B", pr["head"]],
+        cwd=remote_repo_path, check=True, capture_output=True, text=True,
+    ).stdout
+    assert message.strip().splitlines() == [message.strip()]
+    assert message.startswith("fix: x Co-authored-by:")
+    assert not any(line.startswith(("Co-authored-by:", "Signed-off-by:"))
+                   for line in message.splitlines())
+    assert "\u202e" not in message and "\u200b" not in message
+
+
 async def test_impact_off_keeps_exact_pr_body_and_one_llm_call(
     session_factory, make_deps, monkeypatch, caplog
 ):
@@ -379,11 +412,12 @@ async def test_impact_on_branch_only_does_not_call_llm_again(
 
 
 async def test_impact_cancellation_propagates_without_opening_pr(
-    session_factory, make_deps, monkeypatch, remote_repo_path
+    session_factory, make_deps, monkeypatch, remote_repo_path, caplog
 ):
     from emend.worker import job as job_mod
 
     monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
     job_id, _ = await _seed(session_factory)
     deps = make_deps([GOOD_FIX, asyncio.CancelledError()])
     with pytest.raises(asyncio.CancelledError):
@@ -393,6 +427,7 @@ async def test_impact_cancellation_propagates_without_opening_pr(
     assert job.attempts == 1 and len(attempts) == 1
     assert job.branch and job.branch in _remote_branches(remote_repo_path)
     assert deps.provider.prs == []
+    assert not any(record.message.startswith("impact job=") for record in caplog.records)
 
 
 async def test_function_analyzer_context_is_sent_to_llm(
