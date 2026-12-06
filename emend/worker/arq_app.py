@@ -94,11 +94,20 @@ async def on_startup(ctx: dict[str, Any]) -> None:
             function_analyzer = _build_function_analyzer()
         except Exception:
             logger.warning("function context analyzer unavailable; using line windows")
+    layers = related_layers(RELATED_CONTEXT)
+    if layers.intersection({"deps", "class"}) and (
+        CONTEXT_MODE != "function" or function_analyzer is None
+    ):
+        logger.warning(
+            "related layers %s need CONTEXT_MODE=function and a loaded function analyzer; "
+            "they will produce no context",
+            ",".join(sorted(layers)),
+        )
     logger.info(
         "worker config context_mode=%s related_context=%s function_analyzer=%s "
         "function_languages=%s",
         "function" if function_analyzer is not None else "window",
-        ",".join(sorted(related_layers(RELATED_CONTEXT))) or "off",
+        ",".join(sorted(layers)) or "off",
         "ready" if function_analyzer is not None else "unavailable",
         ",".join(function_analyzer.supported_languages) if function_analyzer else "none",
     )
