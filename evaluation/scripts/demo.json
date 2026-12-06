@@ -1,0 +1,359 @@
+{
+  "cases": {
+    "caller_context": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "caller.py",
+              "replace": "    return decode({\"value\": \"\"})",
+              "search": "    return decode({\"value\": None})"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "key_error": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return row.get(\"points\", 0)",
+              "search": "    return row[\"points\"]"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "multi_function": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    try:\n        return int(raw)\n    except ValueError:\n        return 0",
+              "search": "    return int(raw)"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "none_deref": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return value.strip().lower() if value is not None else \"\"",
+              "search": "    return value.strip().lower()"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "off_by_one": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return values[index]",
+              "search": "    return values[index + 1]"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "stale_event": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return 0",
+              "search": "    return 1 / 0"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "wrong_operator": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return part / total",
+              "search": "    return total / part"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "zero_division": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "mathops.py",
+              "replace": "    return sum(values) / len(values) if values else 0",
+              "search": "    return sum(values) / len(values)"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ]
+  },
+  "overrides": {
+    "caller_context|window|1": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "caller.py",
+              "replace": "    return decode({\"value\": \"\"})",
+              "search": "missing search"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      },
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "caller.py",
+              "replace": "    return decode({\"value\": \"\"})",
+              "search": "missing search"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      },
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "caller.py",
+              "replace": "    return decode({\"value\": \"\"})",
+              "search": "missing search"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "key_error|function|1": [
+      {
+        "error": "unavailable",
+        "retry_after_s": 0
+      },
+      {
+        "error": "unavailable",
+        "retry_after_s": 0
+      },
+      {
+        "error": "unavailable",
+        "retry_after_s": 0
+      },
+      {
+        "error": "unavailable",
+        "retry_after_s": 0
+      },
+      {
+        "error": "unavailable",
+        "retry_after_s": 0
+      }
+    ],
+    "key_error|window|1": [
+      {
+        "text": "not json"
+      },
+      {
+        "text": "not json"
+      },
+      {
+        "text": "not json"
+      }
+    ],
+    "multi_function|window|1": [
+      {
+        "finish_reason": "length",
+        "text": "",
+        "tokens_out": 4096,
+        "tokens_reasoning": 4096
+      },
+      {
+        "finish_reason": "length",
+        "text": "",
+        "tokens_out": 4096,
+        "tokens_reasoning": 4096
+      },
+      {
+        "finish_reason": "length",
+        "text": "",
+        "tokens_out": 4096,
+        "tokens_reasoning": 4096
+      }
+    ],
+    "none_deref|function|1": [
+      {
+        "text": "not json"
+      }
+    ],
+    "none_deref|window|1": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": ".env",
+              "replace": "SECRET=x",
+              "search": ""
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      },
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": ".env",
+              "replace": "SECRET=x",
+              "search": ""
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      },
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": ".env",
+              "replace": "SECRET=x",
+              "search": ""
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "wrong_operator|function|1": [
+      {
+        "error": "timeout",
+        "retry_after_s": 0
+      },
+      {
+        "error": "timeout",
+        "retry_after_s": 0
+      },
+      {
+        "error": "timeout",
+        "retry_after_s": 0
+      },
+      {
+        "error": "timeout",
+        "retry_after_s": 0
+      },
+      {
+        "error": "timeout",
+        "retry_after_s": 0
+      }
+    ],
+    "wrong_operator|window|1": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return (",
+              "search": "    return total / part"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      },
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return (",
+              "search": "    return total / part"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      },
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "app.py",
+              "replace": "    return (",
+              "search": "    return total / part"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "zero_division|function|1": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "mathops.py",
+              "replace": "    return 0",
+              "search": "    return sum(values) / len(values)"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ],
+    "zero_division|window|1": [
+      {
+        "proposal": {
+          "edits": [
+            {
+              "path": "mathops.py",
+              "replace": "    return 1 / len(values)",
+              "search": "    return sum(values) / len(values)"
+            }
+          ],
+          "root_cause": "fixture bug",
+          "summary": "repair fixture"
+        }
+      }
+    ]
+  }
+}
