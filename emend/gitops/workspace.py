@@ -190,17 +190,26 @@ class GitWorkspace:
         if max_lines <= 0:
             return []
         output = self._git(
-            "-C", str(worktree), "grep", "-n", "-I", "-F", "-w", "--no-color",
+            "-C", str(worktree), "grep", "-z", "-n", "-I", "-F", "-w", "--no-color",
+            f"--max-count={max_lines}",
             "-e", identifier, "--", ".", allowed_returncodes=(1,),
         )
         matches: list[tuple[str, int, str]] = []
-        for record in output.splitlines():
-            match = re.match(r"^(.*):(\d+):(.*)$", record)
-            if match is None:
+        cursor = 0
+        while cursor < len(output):
+            path_end = output.find("\0", cursor)
+            line_end = output.find("\0", path_end + 1) if path_end >= 0 else -1
+            text_end = output.find("\n", line_end + 1) if line_end >= 0 else -1
+            if path_end < 0 or line_end < 0 or text_end < 0:
                 raise GitError("git grep returned malformed output")
-            matches.append((match.group(1), int(match.group(2)), match.group(3)))
+            line_number = output[path_end + 1:line_end]
+            if not line_number.isascii() or not line_number.isdecimal():
+                raise GitError("git grep returned malformed output")
+            matches.append((output[cursor:path_end], int(line_number),
+                            output[line_end + 1:text_end]))
             if len(matches) >= max_lines:
                 break
+            cursor = text_end + 1
         return matches
 
     def commit_all(self, worktree: Path, message: str) -> str:
