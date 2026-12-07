@@ -1,3 +1,4 @@
+import os
 import subprocess
 import uuid
 
@@ -63,6 +64,7 @@ def test_grep_returns_bounded_literal_tracked_matches(ws):
     assert ws.grep(path, "not_present", max_lines=1) == []
 
 
+@pytest.mark.skipif(os.name != "posix", reason="colon and newline filenames require POSIX")
 def test_grep_handles_colons_unicode_and_newlines_in_real_repo(tmp_path):
     repo = tmp_path / "grep-repo"
     repo.mkdir()
