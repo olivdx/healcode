@@ -189,13 +189,11 @@ async def test_rerun_of_queued_job_runs_normally(monkeypatch, session_factory, t
 
 
 @pytest.mark.parametrize("related,mode,ready,warning,impact", [
-    ("off", "window", False, False, "off"),
-    ("usage", "window", False, False, "off"),
-    ("deps", "window", False, True, "off"),
-    ("class,deps", "function", True, False, "off"),
-    ("class", "function", False, True, "off"),
-    ("off", "window", False, False, "on"),
-])
+    (related, mode, ready, related != "off" and (mode != "function" or not ready), "off")
+    for related in ("off", "usage", "deps", "class", "usage,deps", "class,deps",
+                    "usage,deps,class")
+    for mode, ready in (("window", False), ("function", False), ("function", True))
+] + [("off", "window", False, False, "on")])
 async def test_on_startup_wires_configured_provider(
     monkeypatch, tmp_path, caplog, related, mode, ready, warning, impact
 ):

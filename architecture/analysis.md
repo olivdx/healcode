@@ -7,7 +7,7 @@ The fixer maps in-app stack frames to existing, allowed files in a per-job workt
 | Process setting | Default | Effect |
 |---|---|---|
 | `CONTEXT_MODE` | `window` | `function` enables the function locator. If loading the locator fails, the worker logs the fallback and uses windows. |
-| `RELATED_CONTEXT` | `off` | Comma-separated set of `usage`, `deps`, `class`; `off` must be alone. `deps` and `class` need function pieces and a loaded locator. |
+| `RELATED_CONTEXT` | `off` | Comma-separated set of `usage`, `deps`, `class`; `off` must be alone. Every enabled layer needs function mode and a loaded locator. |
 | `IMPACT_NOTE` | `off` | `on` requests an extra note only after a successful patch in PR mode. Other values fail worker startup. |
 | `IMPACT_NOTE_TIMEOUT_S` | `60` | Limits the optional impact step to 10–300 seconds; invalid values fail worker startup. |
 

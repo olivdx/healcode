@@ -99,7 +99,7 @@ async def on_startup(ctx: dict[str, Any]) -> None:
         except Exception:
             logger.warning("function context analyzer unavailable; using line windows")
     layers = related_layers(RELATED_CONTEXT)
-    if layers.intersection({"deps", "class"}) and (
+    if layers.intersection({"usage", "deps", "class"}) and (
         CONTEXT_MODE != "function" or function_analyzer is None
     ):
         logger.warning(
