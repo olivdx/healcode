@@ -6,21 +6,26 @@ on:
 
 jobs:
   test:
+    name: test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+    env:
+      GIT_AUTHOR_NAME: ci
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: ci
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Check Git
-        run: git --version
+          python-version: "3.12"
       - name: Install Poetry
-        run: python -m pip install poetry==2.4.1
-      - name: Install locked dependencies
-        run: poetry install --with dev --no-interaction
+        run: python -m pip install --upgrade pip poetry
+      - name: Install dependencies
+        run: poetry install --no-interaction
       - name: Run tests
         run: poetry run pytest -q
