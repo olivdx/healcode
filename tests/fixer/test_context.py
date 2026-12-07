@@ -1,7 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-import subprocess
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -226,41 +223,6 @@ def test_context_with_analyzer_respects_max_chars_like_window_builder(tmp_path):
 
     assert one == build_context(tmp_path, frames, max_chars=len(full) - 1)
     assert build_context_with_analyzer(tmp_path, frames, analyzer, max_chars=10) == ""
-
-
-def test_analyzer_import_guard_allows_lightweight_imports():
-    code = """
-import sys
-
-blocked = [
-    "redis", "redis.asyncio", "editor", "editor.interfaces", "editor.service",
-    "langchain", "langchain_core", "langchain_core.prompts",
-    "langchain_core.output_parsers", "langchain_google_genai", "langchain_openai",
-    "langchain_anthropic", "openai", "anthropic", "google",
-]
-for name in blocked:
-    sys.modules[name] = None
-
-from ai.core.error_context_collector import FunctionContext
-from ai.workflows.config import LanguageConfig, SecurityConfig
-from ai.workflows.enhanced_parsers import MultiLanguageFunctionAnalyzer
-
-analyzer = MultiLanguageFunctionAnalyzer(
-    SecurityConfig(enable_sandboxing=False), LanguageConfig()
-)
-assert FunctionContext and analyzer
-assert "indexer.zoekt_client" not in sys.modules
-print("ok")
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=Path(__file__).parents[2],
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
 
 
 def test_real_analyzer_uses_function_range_from_non_main_thread(tmp_path):

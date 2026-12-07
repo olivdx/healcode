@@ -1,20 +1,13 @@
-from __future__ import annotations
-
 import os
 import re
 import asyncio
-import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 from pathlib import Path
 import hashlib
 import time
 
-if TYPE_CHECKING:
-    from indexer.zoekt_client import ZoektClient
-
-logger = logging.getLogger(__name__)
-_MAX_FILE_BYTES = 1024 * 1024
+from indexer.zoekt_client import ZoektClient
 
 @dataclass
 class ErrorInfo:
@@ -117,34 +110,15 @@ class ErrorContextCollector:
         self.max_files = max_files
         self.max_processing_time = max_processing_time
 
-    async def parse_error_input(
-        self,
-        error_input: str,
-        path_local_repo: str,
-        repo_root: Path | None = None,
-        path_resolver: Callable[[str], str | None] | None = None,
-    ) -> List[ErrorInfo]:
+    async def parse_error_input(self, error_input: str, path_local_repo: str) -> List[ErrorInfo]:
         """
         Parse various error input formats:
         - "input undefined error main.js 33:12"
         - "TypeError: Cannot read property 'value' of null at main.js:33:12"
         - "main.js:33:12 - error TS2304: Cannot find name 'input'"
-
-        When ``repo_root`` is provided, ``ErrorInfo.file_path`` is a validated,
-        repo-relative POSIX path. This mode must not be mixed with
-        ``ErrorAnalysisWorkflow._parse_file_node``, which expects legacy paths.
-
-        ``path_resolver`` receives each raw path from the error text and should
-        return a repo-relative POSIX path or ``None``. With no resolver, a
-        conservative local resolver is used.
         """
         # Setup return
         error_input = error_input.replace("\n", " ")
-        if repo_root is not None:
-            return await self._parse_error_input_in_repo(
-                error_input, path_local_repo, repo_root, path_resolver
-            )
-
         errors_list: List[ErrorInfo] = []
 
         # Pattern 1: "variable_name error_type error file_path line:column"
@@ -224,184 +198,32 @@ class ErrorContextCollector:
                 variable_or_symbol=""
             )]
 
-        logger.debug("Unable to parse error input")
+        print(f"Unable to parse error input: {error_input}")
         raise ValueError(f"Unable to parse error input: {error_input}")
 
-    async def _parse_error_input_in_repo(
-        self,
-        error_input: str,
-        path_local_repo: str,
-        repo_root: Path,
-        path_resolver: Callable[[str], str | None] | None,
-    ) -> List[ErrorInfo]:
-        errors_list: List[ErrorInfo] = []
-        matched = False
-
-        pattern4 = r'File "([^"]+)", line (\d+)[\s\S]*?(\w+Error):'
-        matches4 = list(re.finditer(pattern4, error_input))
-        if matches4:
-            matched = True
-            for match in matches4:
-                rel = self._resolve_repo_file_path(
-                    match.group(1), path_local_repo, repo_root, path_resolver
-                )
-                if rel is None:
-                    continue
-                errors_list.append(
-                    ErrorInfo(
-                        file_path=rel,
-                        line_number=int(match.group(2)),
-                        error_type=match.group(3),
-                        variable_or_symbol="",
-                        column_number=None,
-                    )
-                )
-
-        pattern5 = r"([^:\s]+):(\d+): \w+: (.*?)\s+.*?\^"
-        matches5 = list(re.finditer(pattern5, error_input))
-        if matches5:
-            matched = True
-            for match in matches5:
-                rel = self._resolve_repo_file_path(
-                    match.group(1), path_local_repo, repo_root, path_resolver
-                )
-                if rel is None:
-                    continue
-                errors_list.append(
-                    ErrorInfo(
-                        file_path=rel,
-                        line_number=int(match.group(2)),
-                        error_type=match.group(3).strip(),
-                        variable_or_symbol="",
-                        column_number=None,
-                    )
-                )
-
-        if matched:
-            return errors_list
-
-        file_match = re.search(r"([^\s:]+\.[a-zA-Z]+)", error_input)
-        line_match = re.search(r":(\d+)", error_input)
-        if file_match and line_match:
-            rel = self._resolve_repo_file_path(
-                file_match.group(1), path_local_repo, repo_root, path_resolver
-            )
-            if rel is None:
-                return []
-            return [
-                ErrorInfo(
-                    file_path=rel,
-                    line_number=int(line_match.group(1)),
-                    error_type="unknown",
-                    variable_or_symbol="",
-                )
-            ]
-
-        logger.debug("Unable to parse error input")
-        raise ValueError(f"Unable to parse error input: {error_input}")
-
-    def _resolve_repo_file_path(
-        self,
-        raw_path: str,
-        path_local_repo: str,
-        repo_root: Path,
-        path_resolver: Callable[[str], str | None] | None,
-    ) -> str | None:
-        try:
-            candidate = (
-                path_resolver(raw_path)
-                if path_resolver is not None
-                else self._conservative_repo_path(raw_path, path_local_repo)
-            )
-            if not isinstance(candidate, str) or not candidate:
-                logger.debug("Skipping unresolved repository path")
-                return None
-            if candidate.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", candidate):
-                logger.debug("Skipping unsafe repository path")
-                return None
-            parts = candidate.replace("\\", "/").split("/")
-            if ".." in parts:
-                logger.debug("Skipping repository path with parent traversal")
-                return None
-
-            root = repo_root.resolve()
-            target = (root / candidate.replace("\\", "/")).resolve()
-            if not target.is_relative_to(root) or not target.is_file():
-                logger.debug("Skipping missing or unsafe repository path")
-                return None
-            return target.relative_to(root).as_posix()
-        except Exception:
-            logger.debug("Skipping invalid repository path")
-            return None
-
-    def _conservative_repo_path(self, raw_path: str, path_local_repo: str) -> str | None:
-        normalized_raw = raw_path.replace("\\", "/")
-        if normalized_raw.startswith(("/", "\\")) or re.match(
-            r"^[A-Za-z]:", normalized_raw
-        ):
-            return None
-        candidate = self._normalize_path_for_zoekt(path_local_repo, raw_path)
-        candidate = candidate.replace("\\", "/")
-        if not candidate or ".." in candidate.split("/"):
-            return None
-        return candidate
-
-    def generate_cache_key(
-        self,
-        error_info: ErrorInfo,
-        file_content_hash: str,
-        cache_scope: str | None = None,
-    ) -> str:
-        """Generate a cache key, optionally scoped to a project or repository."""
+    def generate_cache_key(self, error_info: ErrorInfo, file_content_hash: str) -> str:
+        """Generate cache key based on error pattern and file content"""
         key_data = f"{error_info.file_path}:{error_info.line_number}:{error_info.error_type}:{file_content_hash}"
-        if cache_scope is not None:
-            key_data = f"{cache_scope}:{key_data}"
         return hashlib.md5(key_data.encode()).hexdigest()
 
 
-    async def collect_enhanced_context(
-        self,
-        error_input: str,
-        workspace_path: str,
-        repo_root: Path | None = None,
-        path_resolver: Callable[[str], str | None] | None = None,
-        cache_scope: str | None = None,
-    ):
+    async def collect_enhanced_context(self, error_input: str, workspace_path: str):
         """
         Main method to coordinate the collection of enhanced context for multiple errors.
         This method handles the error_info array by processing each entry in parallel.
-
-        With ``repo_root``, ``ErrorInfo.file_path`` is repo-relative and
-        ``cache_scope`` is required to prevent cross-project cache reuse. This mode
-        must not be passed to ``ErrorAnalysisWorkflow._parse_file_node``, which
-        expects legacy paths.
-
-        ``path_resolver`` receives raw error paths and returns validated
-        repo-relative POSIX paths or ``None``. ``cache_scope`` identifies the
-        project/repository for cache isolation.
         """
         start_time = time.time()
-
-        if repo_root is not None and cache_scope is None:
-            raise ValueError("cache_scope is required when repo_root is provided")
         
         try:
             # Parse error input which now returns a list of error objects
-            error_list = await self.parse_error_input(
-                error_input, workspace_path, repo_root, path_resolver
-            )
+            error_list = await self.parse_error_input(error_input, workspace_path)
             
             if not error_list:
                 return []
 
             # Create tasks for each error in the list to process them concurrently
             # We pass the original input for summarization context
-            tasks = [
-                self._process_single_error_context(
-                    info, error_input, repo_root, cache_scope
-                )
-                for info in error_list
-            ]
+            tasks = [self._process_single_error_context(info, error_input) for info in error_list]
             
             # Execute all collection tasks in parallel
             # return_exceptions=True ensures one failure doesn't crash the whole batch
@@ -412,33 +234,25 @@ class ErrorContextCollector:
             
             return valid_results
             
-        except Exception:
-            logger.debug("Failed to coordinate enhanced context collection")
+        except Exception as e:
+            print(f"Failed to coordinate enhanced context collection: {e}")
             return []
 
-    async def _process_single_error_context(
-        self,
-        error_info,
-        original_input,
-        repo_root: Path | None = None,
-        cache_scope: str | None = None,
-    ):
+    async def _process_single_error_context(self, error_info, original_input):
         """
         Internal logic to collect context for a single error object.
         Uses a semaphore to control concurrency and avoid API rate limits.
         """
         # Use semaphore to guard the processing logic
-        if repo_root is not None and cache_scope is None:
-            raise ValueError("cache_scope is required when repo_root is provided")
         async with api_semaphore:
             start_time = time.time()
             try:
                 # Fetch file content for hash generation and analysis
-                file_content = await self._get_file_content(error_info.file_path, repo_root)
+                file_content = await self._get_file_content(error_info.file_path)
                 file_hash = hashlib.md5(file_content.encode()).hexdigest()
                 
                 # Check cache to avoid redundant expensive operations
-                cache_key = self.generate_cache_key(error_info, file_hash, cache_scope)
+                cache_key = self.generate_cache_key(error_info, file_hash)
                 cached_result = await self.cache_manager.get(cache_key)
                 
                 if cached_result:
@@ -483,7 +297,7 @@ class ErrorContextCollector:
                     return enhanced_context
                     
             except Exception as e:
-                logger.debug("Error collecting context for repository file")
+                print(f"Error collecting context for {error_info.file_path}: {e}")
                 raise e
 
     async def _find_correct_file_path(self, repo_name: str, path_error: str):
@@ -499,7 +313,7 @@ class ErrorContextCollector:
             return results[0]["FileName"]
 
         # try a fallback search using only the bare filename.
-        logger.debug("Could not find normalized path; trying fallback")
+        print(f"Could not find '{path_guess}'. Trying fallback...")
         
         fallback_name = os.path.basename(path_guess)
         
@@ -528,25 +342,8 @@ class ErrorContextCollector:
         else:
             return clean_path.lstrip("./")
 
-    async def _get_file_content(
-        self, file_path: str, repo_root: Path | None = None
-    ) -> str:
-        """Read a legacy path, or a guarded repo-relative path under ``repo_root``."""
-        if repo_root is not None:
-            try:
-                root = repo_root.resolve()
-                relative = Path(file_path)
-                if relative.is_absolute():
-                    raise FileNotFoundError
-                target = (root / file_path.replace("\\", "/")).resolve()
-                if not target.is_relative_to(root) or not target.is_file():
-                    raise FileNotFoundError
-                if target.stat().st_size > _MAX_FILE_BYTES:
-                    raise FileNotFoundError
-                return target.read_bytes().decode("utf-8")
-            except (OSError, UnicodeDecodeError, ValueError):
-                raise FileNotFoundError("Cannot read file from repository root") from None
-
+    async def _get_file_content(self, file_path: str) -> str:
+        """Get file content, handling both absolute and relative paths"""
         try:
             # Try relative to current working directory first
             path = Path(file_path)
