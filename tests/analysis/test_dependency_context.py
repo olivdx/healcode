@@ -111,7 +111,10 @@ def test_dependency_source_safety_and_bad_syntax(tmp_path):
     _write(tmp_path, "secret.py", "def leak(): return 1\n")
     _write(tmp_path, "bad.py", "def broken(:\n")
     (tmp_path / "secret.py").unlink()
-    (tmp_path / "secret.py").symlink_to("/etc/passwd")
+    try:
+        (tmp_path / "secret.py").symlink_to("/etc/passwd")
+    except OSError:
+        pytest.skip("symlinks unavailable")
     piece = _piece(tmp_path, "app.py", 4)
     result = build_dependency_context(tmp_path, [piece], {"deps"}, 10_000)
     assert result.text == ""

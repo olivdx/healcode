@@ -6,6 +6,8 @@ import asyncio
 import json
 import os
 import random
+import shutil
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -191,6 +193,17 @@ def _llm_for(item: PlannedRun, options: RunOptions, script: dict[str, Any] | Non
                         max_tokens=options.max_output_tokens), model
 
 
+def _clear_readonly_and_retry(func, path, exc_info) -> None:
+    """Retry Windows read-only Git objects during best-effort workspace cleanup."""
+    if not isinstance(exc_info[1], PermissionError):
+        return
+    try:
+        os.chmod(path, os.stat(path).st_mode | stat.S_IWUSR)
+        func(path)
+    except OSError:
+        pass
+
+
 async def run_one(item: PlannedRun, options: RunOptions, version: str,
                   script: dict[str, Any] | None) -> dict[str, Any]:
     row = _new_row(item, options, version)
@@ -253,9 +266,7 @@ async def run_one(item: PlannedRun, options: RunOptions, version: str,
         return row
     finally:
         if root is not None and not options.keep_workdir:
-            import shutil
-
-            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(root, onerror=_clear_readonly_and_retry)
         elif root is not None:
             row["workdir"] = str(root)
 

@@ -1,3 +1,5 @@
+import pytest
+
 from emend.fixer.context import ContextPiece
 from emend.fixer.related import (
     _AMBIGUOUS_CALL_NAMES,
@@ -66,7 +68,10 @@ def test_call_sites_guard_symlink_escape_and_bound_files(tmp_path):
     outside = tmp_path.parent / "outside-related.py"
     outside.write_text("target()\n", encoding="utf-8")
     _write(tmp_path, "caller.py", "target()\n" + "target()\n" + "target()\n")
-    (tmp_path / "escape.py").symlink_to(outside)
+    try:
+        (tmp_path / "escape.py").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable")
     workspace = _FakeWorkspace(tmp_path, ["escape.py", "caller.py"])
     pieces = [ContextPiece("caller.py", 20, 21, "function", "target")]
 

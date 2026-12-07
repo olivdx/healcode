@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import replace
@@ -116,6 +117,16 @@ def test_docker_flags_and_local_mode_guard():
                       mode="local", trusted=True)
 
 
+def test_local_sandbox_rejects_non_posix_before_launch(monkeypatch):
+    from evaluation import sandbox
+
+    monkeypatch.setattr(sandbox, "_LOCAL_POSIX", False)
+    case = load_case(FIXTURE)
+    with pytest.raises(SandboxError, match="local sandbox requires POSIX; use the docker sandbox"):
+        SandboxRunner(case, "unused", mode="local", trusted=True)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="local sandbox requires POSIX")
 def test_real_local_build_case_captures_deterministic_source_failure(tmp_path):
     from evaluation.build_case import build_case
 
@@ -129,6 +140,7 @@ def test_real_local_build_case_captures_deterministic_source_failure(tmp_path):
     assert load_case(FIXTURE, ready=True)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="local sandbox requires POSIX")
 def test_build_case_rejects_nondeterministic_failure(tmp_path, monkeypatch):
     from evaluation.build_case import build_case
 
@@ -147,6 +159,7 @@ def test_build_case_rejects_nondeterministic_failure(tmp_path, monkeypatch):
             build_case(case, prepared, sandbox="local", trusted=True)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="local sandbox requires POSIX")
 def test_local_sandbox_has_hard_timeout(tmp_path):
     case = load_case(FIXTURE)
     with pytest.warns(RuntimeWarning):

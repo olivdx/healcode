@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import stat
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -10,7 +12,7 @@ from evaluation.fake import load_script
 from evaluation.prepare import prepare_case
 from evaluation.report import render_report
 from evaluation.runner import (
-    RunOptions, _cost, discover_cases, dry_run_text, plan_runs,
+    RunOptions, _clear_readonly_and_retry, _cost, discover_cases, dry_run_text, plan_runs,
     run_experiment, run_one,
 )
 from evaluation.sandbox import TestOutput as SandboxOutput
@@ -19,6 +21,29 @@ from evaluation.score import diff_stats, ground_truth_match, score_patch
 
 ROOT = Path(__file__).resolve().parents[2] / "evaluation"
 FIXTURE = ROOT / "fixtures" / "zero_division"
+
+
+def test_workspace_cleanup_retries_readonly_file_after_permission_error(tmp_path):
+    path = tmp_path / "readonly-git-object"
+    path.write_bytes(b"object")
+    path.chmod(stat.S_IREAD)
+    calls = []
+
+    def remove(name):
+        calls.append(name)
+        if not path.stat().st_mode & stat.S_IWUSR:
+            raise PermissionError("simulated Windows read-only object")
+        path.unlink()
+
+    try:
+        with pytest.raises(PermissionError) as error:
+            remove(str(path))
+        _clear_readonly_and_retry(remove, str(path),
+                                  (PermissionError, error.value, None))
+        assert not path.exists() and len(calls) == 2
+    finally:
+        if path.exists():
+            path.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
 def test_plan_is_interleaved_and_dry_run_estimates_without_execution():
@@ -130,6 +155,7 @@ def test_sandbox_scoring_outcomes(responses, outcome, tmp_path):
     assert counts["target_failed"] == (1 if outcome == "tests_failed" else 0)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="local sandbox requires POSIX")
 @pytest.mark.asyncio
 async def test_fake_run_stores_diff_by_default_and_can_omit_it(tmp_path):
     case = discover_cases([FIXTURE])[0]

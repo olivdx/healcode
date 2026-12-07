@@ -37,7 +37,7 @@ def _proposal(root_cause: str, summary: str) -> FixProposal:
 
 
 @pytest.mark.parametrize("field", ["heading", "root_cause", "summary"])
-@pytest.mark.parametrize("raw", HOSTILE)
+@pytest.mark.parametrize("raw", HOSTILE, ids=range(len(HOSTILE)))
 def test_each_pr_body_field_is_single_line_and_keeps_fixed_structure(field: str, raw: str) -> None:
     title = raw if field == "heading" else "TypeError: ordinary failure"
     root = raw if field == "root_cause" else "Ordinary root cause"

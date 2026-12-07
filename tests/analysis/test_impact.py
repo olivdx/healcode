@@ -119,6 +119,9 @@ def test_diff_path_guard_rejects_denied_and_symlink_escape(tmp_path):
     (tmp_path / ".env").write_text("SECRET=x\n")
     denied = good.replace("app.py", ".env")
     assert not diff_paths_are_safe(tmp_path, denied, [".env"])
-    (tmp_path / "escape.py").symlink_to("/etc/passwd")
+    try:
+        (tmp_path / "escape.py").symlink_to("/etc/passwd")
+    except OSError:
+        pytest.skip("symlinks unavailable")
     escaped = good.replace("app.py", "escape.py")
     assert not diff_paths_are_safe(tmp_path, escaped, ["escape.py"])

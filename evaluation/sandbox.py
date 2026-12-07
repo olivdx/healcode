@@ -15,6 +15,9 @@ from pathlib import Path
 from evaluation.schema import Case
 
 
+_LOCAL_POSIX = os.name == "posix"
+
+
 class SandboxError(RuntimeError):
     pass
 
@@ -104,6 +107,8 @@ class SandboxRunner:
         if mode == "local":
             if not trusted or not case.is_bundled:
                 raise SandboxError("local mode requires bundled fixtures and --i-trust-these-cases")
+            if not _LOCAL_POSIX:
+                raise SandboxError("local sandbox requires POSIX; use the docker sandbox")
             warnings.warn(
                 "LOCAL SANDBOX DISABLED: trusted fixture code will execute on this host",
                 RuntimeWarning, stacklevel=2,
