@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -21,6 +22,20 @@ from emend.domain.error_event import ErrorEvent
 ])
 def test_note_reviewer_text_remains_readable(raw: str, expected: str) -> None:
     assert sanitize_note_text(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "<script>alert(1)</script>", "<img src=x onerror=alert(1)>",
+    "<!-- hidden -->", "<a href=https://evil.example>x</a>",
+    "&lt;script&gt;alert(1)&lt;/script&gt;",
+    "&#60;script&#62;alert(1)&#60;/script&#62;",
+])
+def test_note_reviewer_markup_remains_inert(raw: str) -> None:
+    cleaned = sanitize_note_text(raw)
+    assert not re.search(r"(?<!\\)<[A-Za-z/!?]", cleaned)
+    assert "https://evil.example" not in cleaned
+    if "script" in raw:
+        assert "alert(1)" not in cleaned
 
 
 def test_sanitize_note_text_removes_hostile_markup_and_references():
