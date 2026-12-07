@@ -1,5 +1,10 @@
+import asyncio
 import json
+import logging
+import re
 import subprocess
+import uuid
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, update
@@ -15,7 +20,9 @@ from emend.db.models import (
     ProjectMode,
 )
 from emend.domain.error_event import ErrorEvent, Frame
-from emend.fixer.llm import LLMTemporarilyUnavailable
+from emend.fixer.llm import (
+    LLMEmptyResponse, LLMResult, LLMTemporarilyUnavailable, ProposalError,
+)
 from emend.worker.job import (
     Deferred,
     InMemoryLocker,
@@ -60,6 +67,12 @@ SYNTAX_ERROR = json.dumps(
 )
 GARBAGE = "I am sorry, I cannot help with that."
 AUTH_SECRET = "ZmFrZQ=="
+IMPACT_JSON = json.dumps({
+    "summary": "Empty input now returns zero",
+    "risk": "medium",
+    "behavior_changes": ["Avoids division by zero"],
+    "review_hints": ["Check empty list callers"],
+})
 
 
 def _remote_branches(bare) -> list[str]:
@@ -129,13 +142,14 @@ async def _seed(
 
 @pytest.fixture
 def make_deps(session_factory, remote_repo, tmp_path, fake_git_provider_cls, fake_llm_cls):
-    def _make(responses, fail_open_pr=False, locker=None):
+    def _make(responses, fail_open_pr=False, locker=None, function_analyzer=None):
         return WorkerDeps(
             session_factory=session_factory,
             provider=fake_git_provider_cls(clone_url=remote_repo, fail_open_pr=fail_open_pr),
             llm=fake_llm_cls(responses),
             locker=locker or InMemoryLocker(),
             workspace_root=tmp_path / "ws",
+            function_analyzer=function_analyzer,
         )
 
     return _make
@@ -199,6 +213,346 @@ async def test_happy_path_opens_draft_pr(session_factory, make_deps, remote_repo
     assert "max(len(xs)" not in _remote_file(remote_repo_path, "main", "app.py")
 
 
+async def test_hostile_title_cannot_inject_real_git_commit_trailers(
+    session_factory, make_deps, remote_repo_path
+):
+    job_id, group = await _seed(session_factory)
+    hostile = (
+        "x\n\nCo-authored-by: A <a@b.c>\nSigned-off-by: B <b@c.d> "
+        "@org/admins #123 \u202e\u200b"
+    )
+    async with session_factory() as session:
+        await session.execute(
+            update(ErrorGroup).where(ErrorGroup.id == group.id).values(title=hostile)
+        )
+        await session.commit()
+
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    pr = deps.provider.prs[0]
+    assert pr["title"].startswith("Emend: x Co-authored-by:")
+    assert "\n" not in pr["title"] and "@org" not in pr["title"]
+    assert "#123" not in pr["title"] and "\u202e" not in pr["title"]
+    assert "\n" not in pr["body"].splitlines()[0]
+
+    message = subprocess.run(
+        ["git", "log", "-1", "--format=%B", pr["head"]],
+        cwd=remote_repo_path, check=True, capture_output=True, text=True,
+    ).stdout
+    assert message.strip().splitlines() == [message.strip()]
+    assert message.startswith("fix: x Co-authored-by:")
+    assert not any(line.startswith(("Co-authored-by:", "Signed-off-by:"))
+                   for line in message.splitlines())
+    assert "\u202e" not in message and "\u200b" not in message
+
+
+async def test_plain_pr_title_preserves_angle_bracket_error_text(
+    session_factory, make_deps
+):
+    job_id, group = await _seed(session_factory)
+    title = "KeyError raised in <lambda> called from <module>"
+    async with session_factory() as session:
+        await session.execute(update(ErrorGroup).where(ErrorGroup.id == group.id).values(title=title))
+        await session.commit()
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert deps.provider.prs[0]["title"] == f"Emend: {title}"
+
+
+async def test_impact_off_keeps_exact_pr_body_and_one_llm_call(
+    session_factory, make_deps, monkeypatch, caplog
+):
+    from emend.fixer.llm import FixProposal
+    from emend.worker import job as job_mod
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "off")
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    expected = job_mod._render_body(
+        job_id, FixProposal.model_validate_json(GOOD_FIX), 1,
+        "ZeroDivisionError: division by zero",
+    )
+    assert deps.provider.prs[0]["body"] == expected
+    assert len(deps.llm.prompts) == 1
+    impact_logs = [record.message for record in caplog.records
+                   if record.message.startswith("impact job=")]
+    assert len(impact_logs) == 1 and "status=skipped reason=off" in impact_logs[0]
+
+
+async def test_impact_uses_final_successful_diff_after_failed_attempt(
+    session_factory, make_deps, fake_llm_cls, monkeypatch, caplog
+):
+    from emend.fixer.llm import LLMResult
+    from emend.worker import job as job_mod
+
+    class InfoLLM(fake_llm_cls):
+        async def complete_with_info(self, prompt):
+            text = await super().complete(prompt)
+            return LLMResult(text=text, input_tokens=11, output_tokens=7, latency_ms=2)
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([SYNTAX_ERROR, GOOD_FIX, IMPACT_JSON])
+    deps.llm = InfoLLM([SYNTAX_ERROR, GOOD_FIX, IMPACT_JSON])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2 and len(attempts) == 2
+    assert attempts[0].error and attempts[0].patch_diff
+    assert attempts[1].error is None and attempts[1].patch_diff
+    assert "sum(xs) / (" in attempts[0].patch_diff
+    assert "max(len(xs), 1)" in attempts[1].patch_diff
+    assert len(deps.llm.prompts) == 3
+    assert "max(len(xs), 1)" in deps.llm.prompts[2]
+    assert "sum(xs) / (" not in deps.llm.prompts[2]
+    body = deps.provider.prs[0]["body"]
+    assert body.startswith(job_mod._render_body(
+        job_id, job_mod.FixProposal.model_validate_json(GOOD_FIX), 2,
+        "ZeroDivisionError: division by zero"))
+    assert "### Impact and risk (model-generated)" in body
+    assert "Risk: Medium" in body
+    assert body.endswith("Generated by the model from the diff; not verified.")
+    impact_logs = [record.message for record in caplog.records
+                   if record.message.startswith("impact job=")]
+    assert len(impact_logs) == 1
+    assert "status=ok reason=ok in=11 out=7 ms=" in impact_logs[0]
+    assert {part.split("=", 1)[0] for part in impact_logs[0].split()[1:]} == {
+        "job", "status", "reason", "in", "out", "ms"}
+    assert "app.py" not in impact_logs[0] and "Empty input" not in impact_logs[0]
+
+
+@pytest.mark.parametrize("response,reason", [
+    ("not json", "invalid_output"),
+    (json.dumps({"summary": 42, "risk": "low", "behavior_changes": [], "review_hints": []}),
+     "invalid_output"),
+    (json.dumps({"summary": "x" * 401, "risk": "low", "behavior_changes": [],
+                 "review_hints": []}), "invalid_output"),
+    (json.dumps({"summary": "x", "risk": "critical", "behavior_changes": [],
+                 "review_hints": []}), "invalid_output"),
+    ("", "invalid_output"),
+    ("x" * 10_001, "invalid_output"),
+    (LLMTemporarilyUnavailable(None, "rate limited", "rate limited"), "llm_error"),
+    (LLMEmptyResponse(LLMResult(text="")), "llm_error"),
+    (ProposalError("invalid completion"), "llm_error"),
+])
+async def test_impact_failures_do_not_defer_or_change_pr(
+    session_factory, make_deps, monkeypatch, caplog, response, reason
+):
+    from emend.worker import job as job_mod
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX, response])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 1 and len(attempts) == 1
+    assert len(deps.llm.prompts) == 2
+    assert "### Impact and risk" not in deps.provider.prs[0]["body"]
+    impact_logs = [record.message for record in caplog.records
+                   if record.message.startswith("impact job=")]
+    assert len(impact_logs) == 1 and f"status=skipped reason={reason}" in impact_logs[0]
+
+
+async def test_impact_sanitizer_failure_and_missing_diff_are_isolated(
+    session_factory, make_deps, monkeypatch, caplog
+):
+    from emend.analysis import impact
+    from emend.worker import job as job_mod
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+
+    def broken(_note):
+        raise RuntimeError("hostile model text")
+
+    monkeypatch.setattr(impact, "render_impact_note", broken)
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX, IMPACT_JSON])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert "### Impact and risk" not in deps.provider.prs[0]["body"]
+    assert any("reason=sanitize_error" in record.message for record in caplog.records
+               if record.message.startswith("impact job="))
+
+    async def no_diff(self, attempt):
+        return None
+
+    monkeypatch.setattr(job_mod._JobRun, "_successful_patch_diff", no_diff)
+    second_id, _ = await _seed(session_factory)
+    second = make_deps([GOOD_FIX])
+    assert await run_fix_job(second_id, second) == JobState.PR_OPENED
+    assert len(second.llm.prompts) == 1
+    assert "### Impact and risk" not in second.provider.prs[0]["body"]
+    assert any("reason=no_diff" in record.message for record in caplog.records
+               if record.message.startswith("impact job=") and str(second_id) in record.message)
+
+
+async def test_impact_timeout_still_opens_normal_pr(session_factory, make_deps, monkeypatch, caplog):
+    from emend.worker import job as job_mod
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    original_wait_for = job_mod.asyncio.wait_for
+
+    async def expire(awaitable, timeout):
+        if timeout == job_mod.IMPACT_NOTE_TIMEOUT_S:
+            awaitable.close()
+            raise TimeoutError("impact timeout")
+        return await original_wait_for(awaitable, timeout)
+
+    monkeypatch.setattr(job_mod.asyncio, "wait_for", expire)
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert len(deps.llm.prompts) == 1
+    assert "### Impact and risk" not in deps.provider.prs[0]["body"]
+    assert any("status=skipped reason=timeout" in record.message for record in caplog.records
+               if record.message.startswith("impact job="))
+
+
+async def test_impact_slow_llm_is_cancelled_without_leaking_task(
+    session_factory, make_deps, monkeypatch, caplog
+):
+    from emend.worker import job as job_mod
+
+    class SlowImpactLLM:
+        def __init__(self):
+            self.prompts = []
+            self.pending_task = None
+            self.cancelled = False
+
+        async def complete(self, prompt):
+            self.prompts.append(prompt)
+            if len(self.prompts) == 1:
+                return GOOD_FIX
+            self.pending_task = asyncio.current_task()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE_TIMEOUT_S", 0.01)
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([])
+    deps.llm = SlowImpactLLM()
+    tasks_before = asyncio.all_tasks()
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 1 and len(attempts) == 1
+    assert len(deps.llm.prompts) == 2
+    assert deps.llm.cancelled is True
+    # Python 3.12 wait_for can cancel the current task rather than allocate a child.
+    assert deps.llm.pending_task is asyncio.current_task() or deps.llm.pending_task.done()
+    assert asyncio.all_tasks() - tasks_before == set()
+    assert "### Impact and risk" not in deps.provider.prs[0]["body"]
+    assert any("status=skipped reason=timeout" in record.message for record in caplog.records
+               if record.message.startswith("impact job="))
+
+
+async def test_impact_on_branch_only_does_not_call_llm_again(
+    session_factory, make_deps, monkeypatch
+):
+    from emend.worker import job as job_mod
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    job_id, _ = await _seed(session_factory, mode=ProjectMode.branch_only)
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.BRANCH_PUSHED
+    assert len(deps.llm.prompts) == 1 and deps.provider.prs == []
+
+
+async def test_impact_cancellation_propagates_without_opening_pr(
+    session_factory, make_deps, monkeypatch, remote_repo_path, caplog
+):
+    from emend.worker import job as job_mod
+
+    monkeypatch.setattr(job_mod, "IMPACT_NOTE", "on")
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX, asyncio.CancelledError()])
+    with pytest.raises(asyncio.CancelledError):
+        await run_fix_job(job_id, deps)
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.state == JobState.FAILED
+    assert job.attempts == 1 and len(attempts) == 1
+    assert job.branch and job.branch in _remote_branches(remote_repo_path)
+    assert deps.provider.prs == []
+    assert not any(record.message.startswith("impact job=") for record in caplog.records)
+
+
+async def test_function_analyzer_context_is_sent_to_llm(
+    session_factory, make_deps, monkeypatch
+):
+    from emend.worker import job as job_mod
+
+    async def direct_to_thread(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(job_mod.asyncio, "to_thread", direct_to_thread)
+
+    class FakeAnalyzer:
+        def __init__(self):
+            self.calls = []
+
+        def analyze_function_at_line(self, content, path, line):
+            self.calls.append((content, path, line))
+            return SimpleNamespace(start_line=1, end_line=2)
+
+    analyzer = FakeAnalyzer()
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX], function_analyzer=analyzer)
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    prompt = deps.llm.prompts[0]
+    assert "### app.py (lines 1-2)" in prompt
+    assert "return sum(xs) / 0" in prompt
+    assert analyzer.calls[0][1:] == ("app.py", 2)
+
+
+async def test_related_context_is_added_once_and_stats_are_safe(
+    session_factory, make_deps, monkeypatch, caplog
+):
+    from emend.fixer.related import CallSite
+    from emend.fixer import related as related_mod
+    from emend.worker import job as job_mod
+
+    async def direct_to_thread(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(job_mod.asyncio, "to_thread", direct_to_thread)
+    monkeypatch.setattr(job_mod, "RELATED_CONTEXT", "usage")
+    calls = []
+
+    def fake_find(*args, **kwargs):
+        calls.append((args, kwargs))
+        return [CallSite("caller.py", 4, 1, 5, ("value = total(xs)",), "total")]
+
+    monkeypatch.setattr(related_mod, "find_call_sites", fake_find)
+
+    class FakeAnalyzer:
+        def analyze_function_at_line(self, content, path, line):
+            return SimpleNamespace(start_line=1, end_line=2, name="total")
+
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+    job_id, _ = await _seed(session_factory)
+    deps = make_deps([GOOD_FIX], function_analyzer=FakeAnalyzer())
+
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert len(calls) == 1
+    assert "<related_context>" in deps.llm.prompts[0]
+    records = [record.message for record in caplog.records if record.message.startswith("context stats")]
+    assert len(records) == 1
+    assert f"job={job_id}" in records[0] and "related_context=usage" in records[0]
+    assert "related_sites=1" in records[0]
+    assert "caller.py" not in records[0] and "value =" not in records[0]
+
+
 async def test_branch_only_mode_pushes_without_pr(session_factory, make_deps, remote_repo_path):
     job_id, _ = await _seed(session_factory, mode=ProjectMode.branch_only)
     deps = make_deps([GOOD_FIX])
@@ -258,6 +612,101 @@ async def test_garbage_llm_output_counts_as_failed_attempt(session_factory, make
     assert attempts[0].patch_diff is None
     assert "not valid JSON" in attempts[0].error
     assert "not valid JSON" in deps.llm.prompts[1]
+
+
+@pytest.mark.parametrize("model,metadata,usage,reason", [
+    ("openai:gpt-4o", {"finish_reason": "length", "token_usage": {
+        "prompt_tokens": 20, "completion_tokens": 4096,
+        "completion_tokens_details": {"reasoning_tokens": 4096},
+    }}, None, "length"),
+    ("google_genai:gemini", {"finish_reason": "MAX_TOKENS"}, {
+        "input_tokens": 20, "output_tokens": 4096,
+        "output_token_details": {"reasoning": 4096},
+    }, "max_tokens"),
+    ("anthropic:claude", {"stop_reason": "end_turn", "usage": {
+        "input_tokens": 20, "output_tokens": 4096,
+    }}, None, "end_turn"),
+])
+async def test_llm_telemetry_log_and_empty_attempt(
+    tmp_path, monkeypatch, caplog, model, metadata, usage, reason
+):
+    from emend.fixer import llm as llm_mod
+    from emend.fixer.llm import EMPTY_RESPONSE_REASON, LangChainLLM
+    from emend.worker import job as job_mod
+
+    async def direct_to_thread(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(job_mod.asyncio, "to_thread", direct_to_thread)
+
+    class Chat:
+        def __init__(self):
+            self.calls = 0
+
+        async def ainvoke(self, prompt):
+            self.calls += 1
+            return SimpleNamespace(
+                content="" if self.calls == 1 else GOOD_FIX,
+                response_metadata=metadata,
+                usage_metadata=usage,
+            )
+
+    chat = Chat()
+    monkeypatch.setattr(llm_mod, "init_chat_model", lambda *a, **kw: chat)
+    (tmp_path / "app.py").write_text("def total(xs):\n    return sum(xs) / 0\n")
+    job_id = uuid.uuid4()
+    resets = []
+    attempts = []
+    run = job_mod._JobRun.__new__(job_mod._JobRun)
+    run.job_id = job_id
+    run.worktree = tmp_path
+    run.workspace = SimpleNamespace(
+        reset=lambda worktree: resets.append(worktree), diff=lambda worktree: ""
+    )
+    run.project = SimpleNamespace(guardrail=lambda key: {
+        "max_attempts": 2, "max_files": 5, "max_diff_lines": 200
+    }[key])
+    run.deps = SimpleNamespace(
+        llm=LangChainLLM(model, max_tokens=4096),
+        function_analyzer=None,
+        max_context_chars=60_000,
+    )
+
+    async def attempt_history():
+        return 0, None
+
+    async def record_attempt(n, proposal, diff, error):
+        attempts.append((n, proposal, diff, error))
+
+    run._attempt_history = attempt_history
+    run._record_attempt = record_attempt
+    monkeypatch.setattr(job_mod, "apply_edits", lambda *args: [])
+    caplog.set_level(logging.INFO, logger="emend.worker.job")
+
+    event = ErrorEvent(
+        exception_type="ZeroDivisionError", exception_value="division by zero",
+        frames=[Frame(filename="app.py", lineno=2, function="total")],
+    )
+    result = await run._patch_loop(event)
+    assert isinstance(result, tuple) and result[1] == 2
+    assert len(attempts) == 2 and attempts[0][3].startswith(EMPTY_RESPONSE_REASON)
+    assert "output_tokens=4096" in attempts[0][3]
+    assert "max_output_tokens=4096" in attempts[0][3]
+    assert ("raise LLM_MAX_OUTPUT_TOKENS" in attempts[0][3]) == (reason != "end_turn")
+    assert resets == [tmp_path] and attempts[1][3] is None
+    logs = [r.message for r in caplog.records if r.message.startswith("llm job=")]
+    assert len(logs) == 2
+    assert logs[0].startswith(f"llm job={job_id} attempt=1 model={model} finish_reason={reason} ")
+    assert " in=20 out=4096 reasoning=" in logs[0]
+    assert " max_out=4096 ms=" in logs[0]
+    for attempt, line in enumerate(logs, 1):
+        assert re.fullmatch(
+            rf"llm job={job_id} attempt={attempt} model={re.escape(model)} "
+            rf"finish_reason={reason} in=20 out=4096 "
+            rf"reasoning={'-' if reason == 'end_turn' else 4096} max_out=4096 ms=\d+",
+            line,
+        )
+    assert not any("### app.py" in log or "division by zero" in log or GOOD_FIX in log for log in logs)
 
 
 async def test_syntax_error_triggers_retry(session_factory, make_deps, remote_repo_path):
@@ -818,7 +1267,7 @@ def test_llm_defer_delay_is_clamped(retry_after, delay):
     assert llm_defer_delay(retry_after) == delay
 
 
-# -- LLM timeouts consume an attempt ------------------------------------------------
+# -- LLM call timeouts defer without consuming an attempt ---------------------------
 
 
 def _timed_out(n=300):
@@ -839,34 +1288,40 @@ async def _set_max_attempts(session_factory, group, n):
         await s.commit()
 
 
-async def test_first_timeout_records_attempt_and_defers(session_factory, make_deps):
+async def test_first_timeout_defers_without_recording_attempt(session_factory, make_deps):
     job_id, _ = await _seed(session_factory)
     deps = make_deps([_timed_out(300)])
     with pytest.raises(Deferred) as ei:
         await run_fix_job(job_id, deps)
-    assert ei.value.delay_s == 60
+    assert ei.value.delay_s == llm_defer_delay(None) == 60
     job, grp, attempts = await _load(session_factory, job_id)
-    assert job.state == JobState.QUEUED and job.attempts == 1
-    assert [a.n for a in attempts] == [1]
-    assert attempts[0].error == "LLM timed out after 300s"
-    assert attempts[0].proposal is None and attempts[0].patch_diff is None
+    assert job.state == JobState.QUEUED and job.attempts == 0
+    assert attempts == []
     assert grp.status == GroupStatus.fixing
 
 
-async def test_timeout_on_last_attempt_ends_needs_human(session_factory, make_deps):
+async def test_timeouts_after_patch_failure_keep_deferring(session_factory, make_deps):
     job_id, group = await _seed(session_factory)
     await _set_max_attempts(session_factory, group, 2)
-    deps = make_deps([_timed_out(300), _timed_out(300)])
-    with pytest.raises(Deferred):
+    deps = make_deps([BAD_SEARCH, _timed_out(300)])
+    with pytest.raises(Deferred) as first:
         await run_fix_job(job_id, deps)
-    deps.llm = type(deps.llm)([_timed_out(300)])
-    assert await run_fix_job(job_id, deps) == JobState.NEEDS_HUMAN
+    assert first.value.delay_s == llm_defer_delay(None)
     job, grp, attempts = await _load(session_factory, job_id)
-    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
-    assert job.failure_reason == (
-        "LLM timed out 2 times (timeout 300s); consider a faster model or a larger LLM_TIMEOUT_S"
-    )
-    assert job.finished_at is not None and grp.status == GroupStatus.open
+    assert job.state == JobState.QUEUED and job.attempts == 1
+    assert [a.n for a in attempts] == [1]
+    assert "search text not found" in attempts[0].error
+    assert grp.status == GroupStatus.fixing
+
+    deps.llm = type(deps.llm)([_timed_out(300)])
+    with pytest.raises(Deferred) as second:
+        await run_fix_job(job_id, deps)
+    assert second.value.delay_s == llm_defer_delay(None)
+    job, grp, attempts = await _load(session_factory, job_id)
+    assert job.state == JobState.QUEUED and job.attempts == 1
+    assert [a.n for a in attempts] == [1]
+    assert job.failure_reason is None and job.finished_at is None
+    assert grp.status == GroupStatus.fixing
     assert not _worktree(deps, job_id).exists()
 
 
@@ -880,7 +1335,7 @@ async def test_overload_does_not_consume_attempt(session_factory, make_deps):
     assert job.attempts == 0 and attempts == []
 
 
-async def test_timeout_then_success_resumes_at_next_attempt(session_factory, make_deps):
+async def test_timeout_then_success_uses_first_attempt(session_factory, make_deps):
     job_id, _ = await _seed(session_factory)
     deps = make_deps([_timed_out()])
     with pytest.raises(Deferred):
@@ -888,19 +1343,21 @@ async def test_timeout_then_success_resumes_at_next_attempt(session_factory, mak
     deps.llm = type(deps.llm)([GOOD_FIX])
     assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
     job, _, attempts = await _load(session_factory, job_id)
-    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
-    assert attempts[1].error is None
-    assert "previous_attempt_error" not in deps.llm.prompts[0]
+    assert job.attempts == 1 and [a.n for a in attempts] == [1]
+    assert attempts[0].error is None
+    assert "<previous_attempt_error>" not in deps.llm.prompts[0]
     assert "timed out" not in deps.llm.prompts[0]
 
 
-async def test_previous_error_skips_timeout_attempts(session_factory, make_deps):
+async def test_patch_error_before_timeout_is_preserved_on_resume(session_factory, make_deps):
     job_id, _ = await _seed(session_factory)
     deps = make_deps([BAD_SEARCH, _timed_out()])
     with pytest.raises(Deferred):
         await run_fix_job(job_id, deps)
     deps.llm = type(deps.llm)([GOOD_FIX])
     assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    job, _, attempts = await _load(session_factory, job_id)
+    assert job.attempts == 2 and [a.n for a in attempts] == [1, 2]
     prompt = deps.llm.prompts[0]
     assert "search text not found" in prompt  # the real patch error is still fed back
     assert "timed out" not in prompt
@@ -910,11 +1367,12 @@ async def test_max_context_chars_is_passed_to_build_context(session_factory, mak
     from emend.worker import job as job_mod
 
     seen = []
-    real = job_mod.build_context
+    real = job_mod.build_context_ex
     monkeypatch.setattr(
         job_mod,
-        "build_context",
-        lambda w, f, max_chars=60_000: seen.append(max_chars) or real(w, f, max_chars),
+        "build_context_ex",
+        lambda w, f, analyzer=None, max_chars=60_000: seen.append(max_chars)
+        or real(w, f, analyzer, max_chars),
     )
     job_id, _ = await _seed(session_factory)
     deps = make_deps([GOOD_FIX])

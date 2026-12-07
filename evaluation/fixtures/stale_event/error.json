@@ -1,0 +1,16 @@
+{
+  "environment": null,
+  "exception_type": "ZeroDivisionError",
+  "exception_value": "division by zero",
+  "fingerprint": null,
+  "frames": [
+    {
+      "filename": "removed_module.py",
+      "function": "value",
+      "in_app": true,
+      "lineno": 2
+    }
+  ],
+  "raw": null,
+  "release": null
+}

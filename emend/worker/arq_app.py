@@ -4,6 +4,7 @@ Run the worker with ``arq emend.worker.arq_app.WorkerSettings``.
 """
 
 import asyncio
+import logging
 import os
 from typing import Any
 from uuid import UUID
@@ -12,7 +13,10 @@ import httpx
 from arq import Retry, create_pool
 from arq.connections import ArqRedis, RedisSettings
 
-from emend.config import get_settings
+from emend.config import (
+    CONTEXT_MODE, IMPACT_NOTE, IMPACT_NOTE_TIMEOUT_S, RELATED_CONTEXT,
+    get_settings, related_layers, validate_worker_config,
+)
 from emend.logging import configure_logging
 from emend.db.session import make_engine, make_session_factory
 from emend.fixer.ai_config import ResolvingLLM
@@ -31,6 +35,7 @@ from emend.worker.job import (
 )
 
 DEFER_S = 30
+logger = logging.getLogger(__name__)
 
 _pool: ArqRedis | None = None
 _pool_lock = asyncio.Lock()
@@ -79,6 +84,7 @@ async def fix_job(ctx: dict[str, Any], job_id: str) -> str:
 
 
 async def on_startup(ctx: dict[str, Any]) -> None:
+    validate_worker_config()
     configure_logging()
     settings = get_settings()
     http = httpx.AsyncClient(timeout=30.0)
@@ -86,6 +92,31 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     session_factory = make_session_factory(engine)
     ctx["http"] = http
     ctx["engine"] = engine
+    function_analyzer = None
+    if CONTEXT_MODE == "function":
+        try:
+            function_analyzer = _build_function_analyzer()
+        except Exception:
+            logger.warning("function context analyzer unavailable; using line windows")
+    layers = related_layers(RELATED_CONTEXT)
+    if layers.intersection({"usage", "deps", "class"}) and (
+        CONTEXT_MODE != "function" or function_analyzer is None
+    ):
+        logger.warning(
+            "related layers %s need CONTEXT_MODE=function and a loaded function analyzer; "
+            "they will produce no context",
+            ",".join(sorted(layers)),
+        )
+    logger.info(
+        "worker config context_mode=%s related_context=%s impact_note=%s impact_timeout_s=%g function_analyzer=%s "
+        "function_languages=%s",
+        "function" if function_analyzer is not None else "window",
+        ",".join(sorted(layers)) or "off",
+        IMPACT_NOTE,
+        IMPACT_NOTE_TIMEOUT_S,
+        "ready" if function_analyzer is not None else "unavailable",
+        ",".join(function_analyzer.supported_languages) if function_analyzer else "none",
+    )
     ctx["deps"] = WorkerDeps(
         session_factory=session_factory,
         # Resolves the GitHub App from the DB (or env) on first use, so setup through
@@ -104,7 +135,14 @@ async def on_startup(ctx: dict[str, Any]) -> None:
         locker=RedisLocker(ctx["redis"]),
         workspace_root=settings.workspace_root,
         max_context_chars=settings.llm_max_context_chars,
+        function_analyzer=function_analyzer,
     )
+
+
+def _build_function_analyzer():
+    from emend.analysis.functions import build_default_locator
+
+    return build_default_locator()
 
 
 async def on_shutdown(ctx: dict[str, Any]) -> None:

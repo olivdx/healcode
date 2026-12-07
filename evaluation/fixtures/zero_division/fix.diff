@@ -1,0 +1,8 @@
+diff --git a/mathops.py b/mathops.py
+index 0000000..1111111 100644
+--- a/mathops.py
++++ b/mathops.py
+@@ -1,2 +1,2 @@
+ def average(values):
+-    return sum(values) / len(values)
++    return sum(values) / len(values) if values else 0

@@ -1,9 +1,12 @@
+import os
 import subprocess
 import uuid
 
 import pytest
 
 from emend.gitops.workspace import BaseBranchNotFound, GitError, GitWorkspace
+from emend.fixer.context import ContextPiece
+from emend.fixer.related import find_call_sites
 
 
 def _git(*args, cwd=None) -> str:
@@ -52,6 +55,56 @@ def test_commit_nothing_raises(ws):
     path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/fix-3")
     with pytest.raises(GitError, match="nothing to commit"):
         ws.commit_all(path, "noop")
+
+
+def test_grep_returns_bounded_literal_tracked_matches(ws):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/grep")
+    matches = ws.grep(path, "sum", max_lines=1)
+    assert matches == [("app.py", 2, "    return sum(xs) / 0")]
+    assert ws.grep(path, "not_present", max_lines=1) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="colon and newline filenames require POSIX")
+def test_grep_handles_colons_unicode_and_newlines_in_real_repo(tmp_path):
+    repo = tmp_path / "grep-repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    files = {
+        "broken.py": "def target():\n    pass\n",
+        "caller.py": 'stamp = "12:45"; target()\ndata[1:3]; target()\nvalue = ":12:"; target()\n',
+        "name with spaces.py": "target()\n",
+        "a:colon.py": "target()\n",
+        "école.py": "target()\n",
+        "line\nbreak.py": "target()\n",
+    }
+    for name, source in files.items():
+        (repo / name).write_text(source, encoding="utf-8", newline="\n")
+    subprocess.run(["git", "-C", str(repo), "add", "--", "."], check=True)
+    ws = GitWorkspace(tmp_path / "unused", str(repo), None)
+
+    found = ws.grep(repo, "target", max_lines=20)
+    assert ws.grep(repo, "target", max_lines=20) == found
+    assert ws.grep(repo, "target", max_lines=2) == found[:2]
+    assert len(found) == 8
+    assert ("caller.py", 1, 'stamp = "12:45"; target()') in found
+    assert ("caller.py", 2, "data[1:3]; target()") in found
+    assert ("caller.py", 3, 'value = ":12:"; target()') in found
+    for name in ("name with spaces.py", "a:colon.py", "école.py", "line\nbreak.py"):
+        assert (name, 1, "target()") in found
+    sites = find_call_sites(
+        ws, repo, [ContextPiece("broken.py", 1, 2, "function", "target")],
+        max_sites=10, max_per_file=10,
+    )
+    caller_sites = [site for site in sites if site.rel == "caller.py"]
+    assert len(caller_sites) == 1  # Nearby matches are merged into one context window.
+    assert all(source in caller_sites[0].lines for source in files["caller.py"].splitlines())
+
+
+@pytest.mark.parametrize("identifier", ["", "a-b", "a b", "--all", "a;git status"])
+def test_grep_rejects_non_identifiers(ws, identifier):
+    path, _ = ws.add_worktree(uuid.uuid4(), "main", "emend/grep-invalid")
+    with pytest.raises(ValueError):
+        ws.grep(path, identifier)
 
 
 def test_auth_header_not_persisted(tmp_path, remote_repo):

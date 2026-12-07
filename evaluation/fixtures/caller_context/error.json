@@ -1,0 +1,16 @@
+{
+  "environment": null,
+  "exception_type": "AttributeError",
+  "exception_value": "'NoneType' object has no attribute 'strip'",
+  "fingerprint": null,
+  "frames": [
+    {
+      "filename": "app.py",
+      "function": "decode",
+      "in_app": true,
+      "lineno": 2
+    }
+  ],
+  "raw": null,
+  "release": null
+}

@@ -13,7 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from emend.config import Settings
 from emend.db.models import AIConfigRecord, AIStatus
-from emend.fixer.llm import LangChainLLM, LLMTemporarilyUnavailable, _safe_first_line
+from emend.fixer.llm import (
+    LangChainLLM, LLMResult, LLMTemporarilyUnavailable, _safe_first_line,
+    llm_complete_with_info,
+)
 from emend.secrets import SecretBox, SecretError
 
 logger = logging.getLogger(__name__)
@@ -254,14 +257,21 @@ class ResolvingLLM:
         except Exception:  # status is best effort; never fail the fix because of it
             logger.warning("could not record AI model status", exc_info=True)
 
+    @property
+    def max_output_tokens(self) -> int | None:
+        return getattr(self._inner, "max_output_tokens", None)
+
     async def complete(self, prompt: str) -> str:
+        return (await self.complete_with_info(prompt)).text
+
+    async def complete_with_info(self, prompt: str) -> LLMResult:
         async with self._session_factory() as session:
             cfg = await resolve_llm_config(session, self._settings, self._box)
         self._inner.configure(cfg.model, cfg.api_key, cfg.base_url)
         try:
-            text = await self._inner.complete(prompt)
+            result = await llm_complete_with_info(self._inner, prompt)
         except Exception as exc:
             await self._record(cfg, *status_from_exception(exc, cfg.api_key))
             raise
         await self._record(cfg, AIStatus.ok, None)
-        return text
+        return result

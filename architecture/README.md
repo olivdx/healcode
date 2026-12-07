@@ -8,6 +8,8 @@ Emend is an **internal, single-tenant** tool: one GitHub organization, two roles
 |---|---|
 | [overview.md](overview.md) | Components, deployment, technology, code layout |
 | [flows.md](flows.md) | Setup, error → pull request pipeline, job state machine, retries and deferrals |
+| [analysis.md](analysis.md) | Primary context, optional analysis layers, impact note, budgets and limits |
+| [evaluation.md](evaluation.md) | Offline patch-loop evaluation, configurations, outcomes and limits |
 | [data-model.md](data-model.md) | Database tables and invariants |
 | [security.md](security.md) | Authentication, CSRF/CSP, secrets, untrusted input, repository safety |
 | [operations.md](operations.md) | Configuration, LLM providers, limits, running locally, roadmap |
@@ -45,7 +47,8 @@ flowchart LR
 
 ## Design principles
 
-- **Humans stay in the loop.** Every fix is a draft PR with a visible "not verified by running code" warning.
+- **Humans stay in the loop.** PR-mode fixes are drafts with a visible "not verified by running code" warning; branch-only mode pushes a branch without opening a PR.
 - **Untrusted input everywhere.** Error messages, stack traces, repository content and LLM output are all treated as attacker-controlled.
-- **No hidden state in the repo.** Tokens never touch disk; each job works in its own throw-away worktree.
-- **Fail visibly, retry deliberately.** Transient provider failures defer the job; real failures end in `FAILED` or `NEEDS_HUMAN` with a readable reason.
+- **No hidden state in the repo.** Git credentials are passed in memory; each job works in its own temporary worktree.
+- **Fail visibly, retry deliberately.** Transient LLM call failures defer the job; other failures can end in `FAILED` or `NEEDS_HUMAN` with a readable reason.
+- **Bound optional analysis.** Call sites, dependency definitions and the impact note have limits and failure isolation; the patch loop retains its guardrails.

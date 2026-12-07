@@ -62,15 +62,31 @@ sequenceDiagram
     W->>W: Fetch mirror, add worktree from origin/{base_branch}
     W->>W: Map frames to repo files (in-app, existing, allowed)
     loop up to max_attempts
-        W->>W: Build context (±40 lines per frame, ≤60k chars)
+        W->>W: Build primary context (line window or enclosing function)
+        opt usage layer enabled with remaining budget
+            W->>W: Find bounded call sites with git grep (20s limit)
+        end
+        opt deps or class layer enabled with remaining budget
+            W->>W: Extract guarded definitions and class outline (20s limit)
+        end
         W->>LLM: Prompt → JSON {root_cause, summary, edits[]}
         W->>W: Apply edits (guarded paths, limits) + syntax check
         Note over W: Invalid output, patch or syntax error → reset worktree, retry with the error as feedback
     end
     W->>GH: Push emend/err-{id}-{job}
-    W->>GH: Open draft PR + label emend:unverified
-    W->>DB: Job PR_OPENED, group pr_open
+    alt PR mode
+        opt impact note enabled
+            W->>LLM: Ask for impact and risk note from final successful diff (configured timeout)
+            Note over W: Invalid or unavailable note is skipped
+        end
+        W->>GH: Open draft PR + label emend:unverified
+        W->>DB: Job PR_OPENED, group pr_open
+    else branch_only mode
+        W->>DB: Job BRANCH_PUSHED, group branch_pushed
+    end
 ```
+
+Primary context uses ±40 lines around a mapped frame by default. With `CONTEXT_MODE=function`, it uses the enclosing function when found and at most 150 lines long; otherwise that frame uses a line window. The primary budget defaults to 60,000 characters (`LLM_MAX_CONTEXT_CHARS`). Optional `usage` call-site context uses up to `min(15,000, remaining)` characters (at most five sites, two per file). Optional `deps` and `class` context together use up to `min(10,000, primary budget / 5, remaining after primary and usage)` characters; dependency extraction includes at most eight definitions. The usage and dependency steps each have a 20-second limit. Their exceptions and timeouts produce no extra context and do not defer or fail the job. The optional impact step runs only for PR mode after a successful patch; its errors or `IMPACT_NOTE_TIMEOUT_S` timeout omit the note without changing attempts, deferral or PR creation. Primary-context failures do not have this blanket isolation. See [context and analysis layers](analysis.md).
 
 ### Ingest rules
 
@@ -115,10 +131,10 @@ Every transition is a **conditional UPDATE** (`WHERE state = <expected>`), so a 
 | Situation | Behaviour |
 |---|---|
 | Project locked by another job | arq `Retry(defer=30s)`; job stays `QUEUED`. |
-| LLM 429 / 503 / 529 / timeout | Job → `QUEUED`, no attempt consumed, `Retry(defer=…)` using the provider's suggested delay, clamped to 10–600 s (default 60 s). |
-| Still deferred at arq try 80 | Job `CANCELLED` ("deferred too long"), group reopened. |
-| Worker cancelled (shutdown, arq `job_timeout` 1800 s) | Job `FAILED` "cancelled or timed out" (shielded update, 10 s cap). |
+| LLM 429 / 503 / 529 / timeout of one LLM call | Job → `QUEUED`, no `JobAttempt` recorded and no attempt consumed; `Retry(defer=…)` uses the provider's suggested delay, clamped to 10–600 s (default 60 s). |
+| Still deferred at arq try 80 | Job `CANCELLED` ("deferred too long"), group reopened. At the default 60 s delay, repeated deferrals can span more than an hour; provider delays up to 600 s can span several hours. |
+| Worker cancelled (shutdown or arq whole-job `job_timeout` 1800 s) | This is separate from an LLM call timeout: job `FAILED` "cancelled or timed out" (shielded update, 10 s cap). |
 | Worker died hard mid-job | On arq's next try the job is marked `FAILED` "worker interrupted" and its worktree removed. |
 | Patch/proposal/syntax error | Counts as an attempt; worktree reset; error fed back to the LLM; after `max_attempts` → `NEEDS_HUMAN`. |
 
-LLM client libraries are configured with **retries disabled** (LangChain, the Google client, Anthropic and OpenAI SDKs), so one call sends exactly one request and Emend alone decides when to retry.
+For OpenRouter, Google GenAI, Anthropic and OpenAI, client retries are disabled so one call sends one request and Emend decides when to retry. Other providers may keep library retries; the worker logs one warning per LLM instance when it cannot disable them.

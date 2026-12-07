@@ -1,0 +1,5 @@
+{
+  "passed": [
+    "tests.test_app::test_ok"
+  ]
+}

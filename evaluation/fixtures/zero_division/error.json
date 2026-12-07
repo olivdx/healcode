@@ -1,0 +1,274 @@
+{
+  "environment": null,
+  "exception_type": "ZeroDivisionError",
+  "exception_value": "division by zero",
+  "fingerprint": null,
+  "frames": [
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/_pytest/runner.py",
+      "function": "from_call",
+      "in_app": false,
+      "lineno": 341
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/_pytest/runner.py",
+      "function": "<lambda>",
+      "in_app": false,
+      "lineno": 262
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_hooks.py",
+      "function": "__call__",
+      "in_app": false,
+      "lineno": 512
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_manager.py",
+      "function": "_hookexec",
+      "in_app": false,
+      "lineno": 120
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 167
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 139
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 53
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_result.py",
+      "function": "get_result",
+      "in_app": false,
+      "lineno": 103
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 38
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 139
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 53
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_result.py",
+      "function": "get_result",
+      "in_app": false,
+      "lineno": 103
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 38
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 139
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 53
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_result.py",
+      "function": "get_result",
+      "in_app": false,
+      "lineno": 103
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 38
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 139
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 53
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_result.py",
+      "function": "get_result",
+      "in_app": false,
+      "lineno": 103
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 38
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 139
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 53
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_result.py",
+      "function": "get_result",
+      "in_app": false,
+      "lineno": 103
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 38
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 139
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 53
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_result.py",
+      "function": "get_result",
+      "in_app": false,
+      "lineno": 103
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 38
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 121
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/_pytest/runner.py",
+      "function": "pytest_runtest_call",
+      "in_app": false,
+      "lineno": 177
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/_pytest/runner.py",
+      "function": "pytest_runtest_call",
+      "in_app": false,
+      "lineno": 169
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/_pytest/python.py",
+      "function": "runtest",
+      "in_app": false,
+      "lineno": 1792
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_hooks.py",
+      "function": "__call__",
+      "in_app": false,
+      "lineno": 512
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_manager.py",
+      "function": "_hookexec",
+      "in_app": false,
+      "lineno": 120
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 167
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 139
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 53
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_result.py",
+      "function": "get_result",
+      "in_app": false,
+      "lineno": 103
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "run_old_style_hookwrapper",
+      "in_app": false,
+      "lineno": 38
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/pluggy/_callers.py",
+      "function": "_multicall",
+      "in_app": false,
+      "lineno": 121
+    },
+    {
+      "filename": "/home/duongess/projects/nckh2026/healcode/.venv/lib/python3.12/site-packages/_pytest/python.py",
+      "function": "pytest_pyfunc_call",
+      "in_app": false,
+      "lineno": 194
+    },
+    {
+      "filename": "tests/test_mathops.py",
+      "function": "test_average_empty",
+      "in_app": false,
+      "lineno": 5
+    },
+    {
+      "filename": "mathops.py",
+      "function": "average",
+      "in_app": true,
+      "lineno": 2
+    }
+  ],
+  "raw": null,
+  "release": null
+}

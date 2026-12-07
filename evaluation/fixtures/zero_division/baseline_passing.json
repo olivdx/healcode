@@ -1,0 +1,5 @@
+{
+  "passed": [
+    "tests.test_mathops::test_average_nonempty"
+  ]
+}

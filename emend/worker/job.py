@@ -24,6 +24,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from emend.config import IMPACT_NOTE, IMPACT_NOTE_TIMEOUT_S, RELATED_CONTEXT, related_layers
 from emend.db.models import (
     ACTIVE_JOB_STATES,
     ErrorEvent as ErrorEventRow,
@@ -42,14 +43,18 @@ from emend.domain.paths import (
     guarded_path,
     normalize_frame_path,
 )
-from emend.fixer.context import build_context
+from emend.domain.text_safety import sanitize_inline_text, sanitize_plain_text
+from emend.fixer.context import build_context_ex
 from emend.fixer.ai_config import LLMConfigError
 from emend.fixer.llm import (
     FixProposal,
     LLMClient,
+    LLMEmptyResponse,
+    LLMResult,
     LLMTemporarilyUnavailable,
     ProposalError,
     build_prompt,
+    llm_complete_with_info,
     parse_proposal,
 )
 from emend.fixer.patch import PatchError, apply_edits
@@ -77,6 +82,10 @@ _INTERRUPTIBLE_STATES = frozenset(ACTIVE_JOB_STATES - {JobState.QUEUED})
 _KNOWN_ERRORS = (GitError, ProviderError, PatchError, ProposalError, AppConfigError, LLMConfigError)
 CANCEL_UPDATE_TIMEOUT_S = 10.0
 _MAX_REASON = 500
+_IMPACT_REASONS = frozenset({
+    "ok", "off", "no_diff", "timeout", "llm_error", "invalid_output",
+    "sanitize_error",
+})
 
 
 # -- locking -----------------------------------------------------------------
@@ -181,6 +190,7 @@ class WorkerDeps:
     locker: Locker
     workspace_root: Path
     max_context_chars: int = 60_000
+    function_analyzer: Any | None = None
 
 
 _BRANCH_UNSAFE_RE = re.compile(r"[^0-9A-Za-z_-]")
@@ -331,16 +341,19 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _render_body(job_id: UUID, proposal: FixProposal, attempts: int, error_title: str) -> str:
-    return "\n".join(
+def _render_body(
+    job_id: UUID, proposal: FixProposal, attempts: int, error_title: str,
+    impact_note: str | None = None,
+) -> str:
+    body = "\n".join(
         [
-            f"## Emend: {error_title}",
+            f"## Emend: {sanitize_inline_text(error_title, max_len=200)}",
             "",
             "### Root cause",
-            proposal.root_cause,
+            sanitize_inline_text(proposal.root_cause, max_len=600),
             "",
             "### Summary",
-            proposal.summary,
+            sanitize_inline_text(proposal.summary, max_len=1000),
             "",
             f"Attempts: {attempts}",
             "",
@@ -352,6 +365,7 @@ def _render_body(job_id: UUID, proposal: FixProposal, attempts: int, error_title
             f"Emend job: `{job_id}`",
         ]
     )
+    return body if not impact_note else body + "\n\n" + impact_note
 
 
 class _JobRun:
@@ -467,6 +481,78 @@ class _JobRun:
                 )
             ).scalar_one_or_none()
             return done, last
+
+    async def _successful_patch_diff(self, attempt: int) -> str | None:
+        """Read only the diff recorded for the final, successful attempt."""
+        async with self.deps.session_factory() as s:
+            return (
+                await s.execute(
+                    select(JobAttempt.patch_diff)
+                    .where(JobAttempt.job_id == self.job_id,
+                           JobAttempt.n == attempt,
+                           JobAttempt.error.is_(None))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+    async def _impact_note(
+        self, event: ErrorEvent, proposal: FixProposal, attempt: int
+    ) -> str | None:
+        """One optional call, isolated from attempts and transient deferral.
+
+        Reasons are the closed _IMPACT_REASONS enum. Cancellation propagates
+        without a log line.
+        """
+        started = time.monotonic()
+        note: str | None = None
+        reply: LLMResult | None = None
+        reason = "off"
+        if IMPACT_NOTE == "on":
+            async def step() -> tuple[str | None, str, LLMResult | None]:
+                from emend.analysis.impact import (
+                    build_impact_prompt, diff_paths_are_safe, parse_impact_note,
+                    render_impact_note,
+                )
+
+                assert self.worktree is not None
+                diff = await self._successful_patch_diff(attempt)
+                if not diff or not await asyncio.to_thread(
+                    diff_paths_are_safe, self.worktree, diff,
+                    [edit.path for edit in proposal.edits],
+                ):
+                    return None, "no_diff", None
+                prompt = await asyncio.to_thread(build_impact_prompt, diff, event)
+                result = await llm_complete_with_info(self.deps.llm, prompt)
+                try:
+                    parsed = await asyncio.to_thread(parse_impact_note, result.text)
+                except Exception:
+                    return None, "invalid_output", result
+                try:
+                    rendered = await asyncio.to_thread(render_impact_note, parsed)
+                except Exception:
+                    return None, "sanitize_error", result
+                return rendered, "ok", result
+
+            try:
+                note, reason, reply = await asyncio.wait_for(step(), timeout=IMPACT_NOTE_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                reason = "timeout"
+            except Exception:
+                reason = "llm_error"
+        if reason not in _IMPACT_REASONS:
+            note, reason = None, "llm_error"
+
+        def count(value: object) -> int | str:
+            return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else "-"
+
+        logger.info(
+            "impact job=%s status=%s reason=%s in=%s out=%s ms=%s",
+            self.job_id, "ok" if note else "skipped", reason,
+            count(reply.input_tokens if isinstance(reply, LLMResult) else None),
+            count(reply.output_tokens if isinstance(reply, LLMResult) else None),
+            count(int((time.monotonic() - started) * 1000)),
+        )
+        return note
 
     async def _latest_event(self) -> ErrorEventRow | None:
         async with self.deps.session_factory() as s:
@@ -629,7 +715,8 @@ class _JobRun:
         await self._transition(JobState.PUSHING)
         title = self.group.title
         await asyncio.to_thread(
-            self.workspace.commit_all, self.worktree, f"fix: {title[:60]} (emend)"
+            self.workspace.commit_all, self.worktree,
+            f"fix: {sanitize_plain_text(title, max_len=60)} (emend)"
         )
         await asyncio.to_thread(self.workspace.push, self.worktree, self.branch)
         # Record the branch only once it exists on the remote (kept for humans on failure).
@@ -638,14 +725,15 @@ class _JobRun:
         if project.mode == ProjectMode.branch_only:
             return await self._finish(JobState.BRANCH_PUSHED, GroupStatus.branch_pushed)
 
+        impact_note = await self._impact_note(event, proposal, attempts)
         try:
             pr_url = await self.deps.provider.open_pull_request(
                 project.github_installation_id,
                 project.repo_full_name,
                 head=self.branch,
                 base=project.base_branch,
-                title=f"Emend: {title[:80]}",
-                body=_render_body(self.job_id, proposal, attempts, title[:200]),
+                title=f"Emend: {sanitize_plain_text(title, max_len=80)}",
+                body=_render_body(self.job_id, proposal, attempts, title[:200], impact_note),
                 labels=list(PR_LABELS),
             )
         except Exception as exc:
@@ -684,8 +772,89 @@ class _JobRun:
         """Return (proposal, attempts) on success or the last error message."""
         assert self.workspace is not None and self.worktree is not None
         ws, worktree = self.workspace, self.worktree
-        context = await asyncio.to_thread(
-            build_context, worktree, event.frames, self.deps.max_context_chars
+        if self.deps.function_analyzer is None:
+            context_result = await asyncio.to_thread(
+                build_context_ex, worktree, event.frames, None, self.deps.max_context_chars
+            )
+        else:
+            context_result = await asyncio.to_thread(
+                build_context_ex,
+                worktree,
+                event.frames,
+                self.deps.function_analyzer,
+                self.deps.max_context_chars,
+            )
+        context = context_result.text
+        related = ""
+        related_sites = 0
+        layers = related_layers(RELATED_CONTEXT)
+        related_mode = "usage" if "usage" in layers else "off"
+        related_budget = min(15_000, max(0, self.deps.max_context_chars - len(context)))
+        if related_mode == "usage" and related_budget > 0:
+            try:
+                from emend.fixer.related import find_call_sites, render_related
+
+                sites = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        find_call_sites,
+                        ws,
+                        worktree,
+                        context_result.pieces,
+                        5,
+                        2,
+                        related_budget,
+                    ),
+                    timeout=20.0,
+                )
+                related = render_related(sites, related_budget)
+                related_sites = len(sites) if related else 0
+                if not related:
+                    logger.debug("related context empty")
+            except Exception:
+                logger.debug("related context unavailable; continuing without it", exc_info=True)
+        elif related_mode == "usage":
+            logger.debug("related context skipped: no remaining context budget")
+        dependencies = ""
+        deps_count = deps_chars = class_chars = 0
+        dependency_budget = min(
+            10_000, self.deps.max_context_chars // 5,
+            max(0, self.deps.max_context_chars - len(context) - len(related)),
+        )
+        if layers.intersection({"deps", "class"}) and dependency_budget > 0 and any(
+            piece.kind == "function" for piece in context_result.pieces
+        ):
+            try:
+                from emend.analysis.deps import build_dependency_context
+
+                dependency_result = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        build_dependency_context, worktree, context_result.pieces,
+                        layers, dependency_budget,
+                    ),
+                    timeout=20.0,
+                )
+                dependencies = dependency_result.text
+                deps_count = dependency_result.deps
+                deps_chars = dependency_result.deps_chars
+                class_chars = dependency_result.class_chars
+            except Exception as exc:
+                logger.debug("dependency context unavailable: %s", type(exc).__name__)
+        logger.info(
+            "context stats job=%s context_mode=%s related_context=%s frames=%d function=%d "
+            "window=%d related_sites=%d primary_chars=%d related_chars=%d "
+            "deps=%d deps_chars=%d class_chars=%d",
+            self.job_id,
+            "function" if self.deps.function_analyzer is not None else "window",
+            ",".join(sorted(layers)) or "off",
+            len(event.frames),
+            sum(piece.kind == "function" for piece in context_result.pieces),
+            sum(piece.kind == "window" for piece in context_result.pieces),
+            related_sites,
+            len(context),
+            len(related),
+            deps_count,
+            deps_chars,
+            class_chars,
         )
         max_attempts = self.project.guardrail("max_attempts")
         max_files = self.project.guardrail("max_files")
@@ -697,10 +866,44 @@ class _JobRun:
             diff: str | None = None
             error: str | None = None
             try:
-                text = await self.deps.llm.complete(
-                    build_prompt(event, context, previous_error)
-                )
-                proposal = parse_proposal(text)
+                result = None
+                call_start = time.monotonic()
+                try:
+                    result = await llm_complete_with_info(
+                        self.deps.llm,
+                        build_prompt(event, context, previous_error, related or None,
+                                     dependencies or None),
+                    )
+                finally:
+                    def safe_number(value):
+                        return (
+                            value if isinstance(value, int) and not isinstance(value, bool)
+                            and value >= 0 else "-"
+                        )
+
+                    model = result.model if result is not None else None
+                    model = re.sub(r"[^A-Za-z0-9_.:/-]", "", model)[:96] if isinstance(model, str) else ""
+                    finish = result.finish_reason if result is not None else None
+                    finish = re.sub(r"[^A-Za-z0-9_.-]", "", finish)[:32] if isinstance(finish, str) else ""
+                    max_output = result.max_output_tokens if result else None
+                    if max_output is None:
+                        try:
+                            max_output = getattr(self.deps.llm, "max_output_tokens", None)
+                        except Exception:
+                            max_output = None
+                    logger.info(
+                        "llm job=%s attempt=%d model=%s finish_reason=%s in=%s out=%s "
+                        "reasoning=%s max_out=%s ms=%s",
+                        self.job_id, n, model or "-", finish or "-",
+                        safe_number(result.input_tokens if result else None),
+                        safe_number(result.output_tokens if result else None),
+                        safe_number(result.reasoning_tokens if result else None),
+                        safe_number(max_output),
+                        safe_number(result.latency_ms if result else int((time.monotonic() - call_start) * 1000)),
+                    )
+                if not result.text.strip():
+                    raise LLMEmptyResponse(result)
+                proposal = parse_proposal(result.text)
                 changed = await asyncio.to_thread(
                     apply_edits, worktree, proposal.edits, max_files, max_diff_lines
                 )

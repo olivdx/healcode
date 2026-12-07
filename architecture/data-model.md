@@ -13,6 +13,7 @@ erDiagram
         bigint github_user_id UK
         string login
         enum role "admin | member"
+        datetime created_at
     }
     projects {
         uuid id PK
@@ -24,6 +25,7 @@ erDiagram
         json path_mappings "[{from, to}]"
         json guardrails "overrides of defaults"
         string ingest_key_hash "sha256"
+        datetime created_at
     }
     error_groups {
         uuid id PK
@@ -52,6 +54,7 @@ erDiagram
         string pr_url
         text failure_reason
         int attempts
+        datetime created_at
         datetime finished_at
     }
     job_attempts {
@@ -71,12 +74,27 @@ erDiagram
         bytes client_secret_enc
         bytes private_key_enc
         bytes webhook_secret_enc
+        datetime created_at
     }
     github_installations {
         bigint id PK "installation id"
         string account_login
         string account_type
         bool suspended
+        datetime created_at
+        datetime updated_at
+    }
+    ai_models {
+        int id PK
+        string model
+        bytes api_key_enc
+        string base_url
+        bool is_active
+        enum status "untested | ok | unavailable | error"
+        string status_detail
+        datetime checked_at
+        datetime created_at
+        datetime updated_at
     }
 ```
 
@@ -87,8 +105,11 @@ erDiagram
 | One group per `(project_id, source, external_id)` | Unique constraint; ingest races resolved with a SAVEPOINT |
 | At most one active job (`QUEUED…PUSHING`) per group | Partial unique index `uq_fix_jobs_one_active_per_group` |
 | A single GitHub App configuration | `github_app.id = 1` check constraint, insert-only save during setup |
+| At most one active saved AI model | Partial unique index `uq_ai_models_one_active` on `ai_models.is_active`; zero active rows uses the environment model |
 | All timestamps are timezone-aware UTC | `UtcDateTime` column type (rejects naive datetimes) |
-| Secrets are never stored in plain text | Fernet-encrypted columns; ingest keys stored as SHA-256 only |
+| Stored secrets are not plaintext | GitHub App secrets and saved AI API keys are Fernet-encrypted; ingest keys are stored as SHA-256 only |
+
+Migrations `0003` and `0004` introduced the single-row `ai_config` table and its `base_url`; migration `0005` moves its saved model into `ai_models` and drops `ai_config`. The current schema uses `ai_models`.
 
 ## Guardrail defaults (per project, overridable)
 

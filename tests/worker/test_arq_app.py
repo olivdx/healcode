@@ -188,7 +188,15 @@ async def test_rerun_of_queued_job_runs_normally(monkeypatch, session_factory, t
     assert seen == [jid]
 
 
-async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
+@pytest.mark.parametrize("related,mode,ready,warning,impact", [
+    (related, mode, ready, related != "off" and (mode != "function" or not ready), "off")
+    for related in ("off", "usage", "deps", "class", "usage,deps", "class,deps",
+                    "usage,deps,class")
+    for mode, ready in (("window", False), ("function", False), ("function", True))
+] + [("off", "window", False, False, "on")])
+async def test_on_startup_wires_configured_provider(
+    monkeypatch, tmp_path, caplog, related, mode, ready, warning, impact
+):
     from cryptography.fernet import Fernet
 
     from emend.config import Settings
@@ -206,12 +214,45 @@ async def test_on_startup_wires_configured_provider(monkeypatch, tmp_path):
         workspace_root=tmp_path / "ws",
     )
     monkeypatch.setattr(arq_app, "get_settings", lambda: settings)
+    monkeypatch.setattr(arq_app, "RELATED_CONTEXT", related)
+    monkeypatch.setattr(arq_app, "IMPACT_NOTE", impact)
+    monkeypatch.setattr(arq_app, "IMPACT_NOTE_TIMEOUT_S", 45.5)
+    monkeypatch.setattr(arq_app, "CONTEXT_MODE", mode)
+    if ready:
+        class Analyzer:
+            supported_languages = ("python",)
+
+        monkeypatch.setattr(arq_app, "_build_function_analyzer", Analyzer)
+    elif mode == "function":
+        def unavailable():
+            raise RuntimeError("grammar missing")
+
+        monkeypatch.setattr(arq_app, "_build_function_analyzer", unavailable)
+    caplog.set_level("INFO", logger="emend.worker.arq_app")
     ctx = {"redis": object()}
     await arq_app.on_startup(ctx)
     try:
         provider = ctx["deps"].provider
         assert isinstance(provider, ConfiguredGitHubProvider)
         assert provider._http is ctx["http"]
+        expected = ",".join(sorted(related.split(",")))
+        config_logs = [
+            record.message
+            for record in caplog.records
+            if record.message.startswith("worker config ")
+        ]
+        assert config_logs == [
+            f"worker config context_mode={'function' if ready else 'window'} "
+            f"related_context={expected} impact_note={impact} impact_timeout_s=45.5 "
+            f"function_analyzer={'ready' if ready else 'unavailable'} "
+            f"function_languages={'python' if ready else 'none'}"
+        ]
+        assert not any(".py" in message or "=" not in message for message in config_logs)
+        related_warnings = [record.message for record in caplog.records
+                            if record.message.startswith("related layers ")]
+        assert len(related_warnings) == int(warning)
+        if warning:
+            assert "need CONTEXT_MODE=function and a loaded function analyzer" in related_warnings[0]
     finally:
         await arq_app.on_shutdown(ctx)
     assert ctx["http"].is_closed

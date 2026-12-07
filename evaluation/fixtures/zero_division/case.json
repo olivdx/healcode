@@ -1,0 +1,13 @@
+{
+  "id": "zero_division",
+  "language": "python",
+  "source": "manual",
+  "contamination_risk": "low",
+  "tags": ["ZeroDivisionError", "single-file"],
+  "repo": "repo",
+  "image": "python:3.11-slim",
+  "target_tests": ["tests/test_mathops.py::test_average_empty"],
+  "test_cmd": ["python", "-m", "pytest", "-q", "{target}"],
+  "regression_cmd": ["python", "-m", "pytest", "-q", "tests/test_mathops.py::test_average_nonempty"],
+  "path_mappings": [{"from": "/case/", "to": ""}]
+}

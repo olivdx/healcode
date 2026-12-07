@@ -7,6 +7,7 @@ argv, written to disk, to ``.git/config`` or into error messages.
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -84,7 +85,13 @@ class GitWorkspace:
             env["GIT_CONFIG_VALUE_0"] = self.auth_header
         return env
 
-    def _git(self, *args: str, auth: bool = False, identity: bool = False) -> str:
+    def _git(
+        self,
+        *args: str,
+        auth: bool = False,
+        identity: bool = False,
+        allowed_returncodes: tuple[int, ...] = (),
+    ) -> str:
         cmd = ["git", "-c", "core.autocrlf=false"]
         if identity:
             cmd += [
@@ -96,7 +103,7 @@ class GitWorkspace:
         sub = args[2] if args[0] == "-C" else args[0]
         try:
             result = subprocess.run(
-                cmd, check=True, capture_output=True,
+                cmd, check=not allowed_returncodes, capture_output=True,
                 # Only remote operations carry auth, so auth == network here.
                 timeout=_NETWORK_TIMEOUT if auth else _TIMEOUT,
                 env=self._env(auth),
@@ -107,7 +114,10 @@ class GitWorkspace:
         except subprocess.TimeoutExpired:
             message = f"git {sub} timed out"
         else:
-            return result.stdout.decode("utf-8", "replace")
+            if result.returncode == 0 or result.returncode in allowed_returncodes:
+                return result.stdout.decode("utf-8", "replace")
+            stderr = result.stderr.decode("utf-8", "replace").strip()
+            message = f"git {sub} failed: {stderr}"
         raise GitError(self._redact(message)) from None
 
     def _lock(self) -> portalocker.Lock:
@@ -166,6 +176,41 @@ class GitWorkspace:
         # intent-to-add so new files show up in the diff
         self._git("-C", str(worktree), "add", "-A", "-N")
         return self._git("-C", str(worktree), "diff", "HEAD")
+
+    def grep(
+        self, worktree: Path, identifier: str, max_lines: int = 200
+    ) -> list[tuple[str, int, str]]:
+        """Find tracked text lines containing one safe identifier.
+
+        The identifier is passed as a literal argument to ``git grep``; callers cannot
+        turn this helper into a pattern or an option.  Exit status 1 means no matches.
+        """
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", identifier):
+            raise ValueError("grep identifier must be a simple identifier")
+        if max_lines <= 0:
+            return []
+        output = self._git(
+            "-C", str(worktree), "grep", "-z", "-n", "-I", "-F", "-w", "--no-color",
+            f"--max-count={max_lines}",
+            "-e", identifier, "--", ".", allowed_returncodes=(1,),
+        )
+        matches: list[tuple[str, int, str]] = []
+        cursor = 0
+        while cursor < len(output):
+            path_end = output.find("\0", cursor)
+            line_end = output.find("\0", path_end + 1) if path_end >= 0 else -1
+            text_end = output.find("\n", line_end + 1) if line_end >= 0 else -1
+            if path_end < 0 or line_end < 0 or text_end < 0:
+                raise GitError("git grep returned malformed output")
+            line_number = output[path_end + 1:line_end]
+            if not line_number.isascii() or not line_number.isdecimal():
+                raise GitError("git grep returned malformed output")
+            matches.append((output[cursor:path_end], int(line_number),
+                            output[line_end + 1:text_end]))
+            if len(matches) >= max_lines:
+                break
+            cursor = text_end + 1
+        return matches
 
     def commit_all(self, worktree: Path, message: str) -> str:
         self._git("-C", str(worktree), "add", "-A")
