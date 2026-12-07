@@ -8,17 +8,28 @@ from cryptography.fernet import Fernet
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-CONTEXT_MODE = os.environ.get("CONTEXT_MODE", "window").strip().lower()
-RELATED_CONTEXT = os.environ.get("RELATED_CONTEXT", "off").strip().lower()
-IMPACT_NOTE = os.environ.get("IMPACT_NOTE", "off").strip().lower()
+_RAW_CONTEXT_MODE = os.environ.get("CONTEXT_MODE", "window")
+_RAW_RELATED_CONTEXT = os.environ.get("RELATED_CONTEXT", "off")
+_RAW_IMPACT_NOTE = os.environ.get("IMPACT_NOTE", "off")
+_RAW_IMPACT_NOTE_TIMEOUT_S = os.environ.get("IMPACT_NOTE_TIMEOUT_S", "60")
+
+
+def _impact_timeout(value: str) -> float | None:
+    try:
+        parsed = float(value.strip())
+    except (ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) and 10 <= parsed <= 300 else None
+
+
+CONTEXT_MODE = _RAW_CONTEXT_MODE.strip().lower()
+if CONTEXT_MODE not in {"window", "function"}:
+    CONTEXT_MODE = "window"
+RELATED_CONTEXT = _RAW_RELATED_CONTEXT.strip().lower()
+IMPACT_NOTE = _RAW_IMPACT_NOTE.strip().lower()
 if IMPACT_NOTE not in {"off", "on"}:
-    raise ValueError("invalid IMPACT_NOTE; valid values: off, on")
-try:
-    IMPACT_NOTE_TIMEOUT_S = float(os.environ.get("IMPACT_NOTE_TIMEOUT_S", "60").strip())
-except (ValueError, OverflowError):
-    raise ValueError("invalid IMPACT_NOTE_TIMEOUT_S; expected a number from 10 to 300") from None
-if not math.isfinite(IMPACT_NOTE_TIMEOUT_S) or not 10 <= IMPACT_NOTE_TIMEOUT_S <= 300:
-    raise ValueError("invalid IMPACT_NOTE_TIMEOUT_S; expected a number from 10 to 300")
+    IMPACT_NOTE = "off"
+IMPACT_NOTE_TIMEOUT_S = _impact_timeout(_RAW_IMPACT_NOTE_TIMEOUT_S) or 60.0
 
 
 def related_layers(value: str | None = None) -> frozenset[str]:
@@ -34,6 +45,29 @@ def related_layers(value: str | None = None) -> frozenset[str]:
             "(off cannot be combined)"
         )
     return tokens
+
+
+try:
+    related_layers(RELATED_CONTEXT)
+except ValueError:
+    RELATED_CONTEXT = "off"
+
+
+def validate_worker_config() -> None:
+    """Reject all invalid worker-only switches before allocating worker resources."""
+    problems: list[str] = []
+    if _RAW_CONTEXT_MODE.strip().lower() not in {"window", "function"}:
+        problems.append("CONTEXT_MODE must be window or function")
+    try:
+        related_layers(_RAW_RELATED_CONTEXT)
+    except ValueError as exc:
+        problems.append(str(exc))
+    if _RAW_IMPACT_NOTE.strip().lower() not in {"off", "on"}:
+        problems.append("IMPACT_NOTE must be off or on")
+    if _impact_timeout(_RAW_IMPACT_NOTE_TIMEOUT_S) is None:
+        problems.append("IMPACT_NOTE_TIMEOUT_S must be a number from 10 to 300")
+    if problems:
+        raise ValueError("invalid worker configuration: " + "; ".join(problems))
 
 
 class Settings(BaseSettings):

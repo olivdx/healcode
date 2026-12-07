@@ -22,10 +22,10 @@ The table lists settings read by `emend/config.py`. Docker Compose passes `.env`
 | `LLM_TIMEOUT_S` | no | Per-call timeout, default 300 s (10–1,800 s). |
 | `LLM_MAX_CONTEXT_CHARS` | no | Primary-context budget, default 60,000 characters. |
 | `LLM_MAX_OUTPUT_TOKENS` | no | Output-token budget, default 4096; the `/app/ai` page does not control it. |
-| `CONTEXT_MODE` | no | `window` (default) or `function`; read from the process environment at import. |
-| `RELATED_CONTEXT` | no | Comma-separated layers from `usage`, `deps`, `class`; `off` (default) must stand alone. Read from the process environment at import. |
-| `IMPACT_NOTE` | no | `off` (default) or `on`; invalid values fail startup. Read from the process environment at import. |
-| `IMPACT_NOTE_TIMEOUT_S` | no | Optional impact step timeout in seconds; default 60, accepts 10–300; invalid values fail startup. Read from the process environment at import. |
+| `CONTEXT_MODE` | no | `window` (default) or `function`; read at import, validated at worker startup. |
+| `RELATED_CONTEXT` | no | Comma-separated layers from `usage`, `deps`, `class`; `off` (default) must stand alone. Read at import, validated at worker startup. |
+| `IMPACT_NOTE` | no | `off` (default) or `on`; read at import, validated at worker startup. |
+| `IMPACT_NOTE_TIMEOUT_S` | no | Optional impact step timeout in seconds; default 60, accepts 10–300. Read at import, validated at worker startup. |
 | `WORKSPACE_ROOT` | no | Where mirrors and worktrees live (default `var/workspaces`). |
 
 Provider integrations also read their own key variables (`OPENAI_API_KEY`, `OPENAI_API_BASE`, `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY`) when no saved active AI model supplies a key. `LOG_LEVEL` is read by `emend/logging.py` (default `INFO`), outside `emend/config.py`.

@@ -15,7 +15,7 @@ from arq.connections import ArqRedis, RedisSettings
 
 from emend.config import (
     CONTEXT_MODE, IMPACT_NOTE, IMPACT_NOTE_TIMEOUT_S, RELATED_CONTEXT,
-    get_settings, related_layers,
+    get_settings, related_layers, validate_worker_config,
 )
 from emend.logging import configure_logging
 from emend.db.session import make_engine, make_session_factory
@@ -84,6 +84,7 @@ async def fix_job(ctx: dict[str, Any], job_id: str) -> str:
 
 
 async def on_startup(ctx: dict[str, Any]) -> None:
+    validate_worker_config()
     configure_logging()
     settings = get_settings()
     http = httpx.AsyncClient(timeout=30.0)

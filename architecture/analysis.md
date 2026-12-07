@@ -8,8 +8,8 @@ The fixer maps in-app stack frames to existing, allowed files in a per-job workt
 |---|---|---|
 | `CONTEXT_MODE` | `window` | `function` enables the function locator. If loading the locator fails, the worker logs the fallback and uses windows. |
 | `RELATED_CONTEXT` | `off` | Comma-separated set of `usage`, `deps`, `class`; `off` must be alone. `deps` and `class` need function pieces and a loaded locator. |
-| `IMPACT_NOTE` | `off` | `on` requests an extra note only after a successful patch in PR mode. Other values fail startup. |
-| `IMPACT_NOTE_TIMEOUT_S` | `60` | Limits the optional impact step to 10–300 seconds; invalid values fail startup. |
+| `IMPACT_NOTE` | `off` | `on` requests an extra note only after a successful patch in PR mode. Other values fail worker startup. |
+| `IMPACT_NOTE_TIMEOUT_S` | `60` | Limits the optional impact step to 10–300 seconds; invalid values fail worker startup. |
 
 These are module constants read from the process environment. Docker Compose passes `.env` through `env_file`; outside Compose, export them before starting the worker. The startup INFO line reports effective settings, the impact timeout and the locator's loaded languages.
 
