@@ -24,7 +24,7 @@ from emend.analysis.impact import sanitize_note_text
     ("http&#58;//evil.example/y", ""),
     ("   ", ""),
     ("```code```", r"\`\`\`code\`\`\`"),
-    ("<b>safe</b>", "safe"),
+    ("<b>safe</b>", r"\<b\>safe\</b\>"),
     ("www.evil.example", ""),
     ("x" * 10_000 + "\n@team #456", "x" * 10_000 + " @\u200bteam \\#\u200b456"),
 ])

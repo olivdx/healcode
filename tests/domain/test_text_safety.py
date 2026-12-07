@@ -26,6 +26,32 @@ BENIGN = [
     "The input was empty; return zero.",
 ]
 
+REVIEWER_TEXT = [
+    ("TypeError: Object of type <class 'decimal.Decimal'> is not JSON serializable",
+     "TypeError: Object of type &lt;class 'decimal.Decimal'> is not JSON serializable"),
+    ("KeyError raised in <lambda> called from <module>",
+     "KeyError raised in &lt;lambda> called from &lt;module>"),
+    ("The loop runs while i < len(items) and stops when total > limit, so the last item is skipped",
+     "The loop runs while i < len(items) and stops when total > limit, so the last item is skipped"),
+    ("Returns Optional<User> instead of List<User>",
+     "Returns Optional&lt;User> instead of List&lt;User>"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), REVIEWER_TEXT)
+def test_reviewer_text_remains_readable_in_markdown(raw: str, expected: str) -> None:
+    assert sanitize_inline_text(raw, max_len=1000) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "<script>alert(1)</script>", "<img src=x onerror=alert(1)>",
+    "<!-- hidden -->", "<a href=https://evil.example>x</a>",
+    "&lt;script&gt;alert(1)&lt;/script&gt;",
+    "&#60;script&#62;alert(1)&#60;/script&#62;",
+])
+def test_reviewer_markup_is_inert(raw: str) -> None:
+    _assert_inert(sanitize_inline_text(raw, max_len=1000))
+
 
 @pytest.mark.parametrize("raw", BENIGN)
 def test_benign_inline_text_is_byte_identical(raw: str) -> None:
@@ -66,6 +92,7 @@ def _assert_inert(value: str) -> None:
     assert not re.search(r"@[\w-]|#\d+", value)
     assert not re.match(r"(?:[#>+*|\-]|\d{1,9}[.)]|={3,}|`{3,}|~{3,})", value)
     assert not value.endswith(("\\", "\u200b"))
+    assert not re.search(r"<[A-Za-z/!?]", value)
 
 
 @pytest.mark.parametrize("raw", HOSTILE)
@@ -94,12 +121,14 @@ def test_missing_and_oversized_text_have_safe_boundaries() -> None:
 
 
 def test_caps_never_cut_a_neutralizer_or_escape() -> None:
-    for raw in ("@user", "#123", "### forged", "1. forged", "Emend job: spoof"):
+    for raw in ("@user", "#123", "### forged", "1. forged", "Emend job: spoof",
+                "<lambda>", "&amp;name;"):
         for limit in range(1, len(raw) + 2):
             cleaned = sanitize_inline_text(raw, max_len=limit)
             assert len(cleaned) <= limit
             _assert_inert(cleaned)
             assert "\u200b…" not in cleaned
+            assert not re.search(r"&(?:[A-Za-z0-9#]+)?…", cleaned)
 
 
 @pytest.mark.parametrize("raw", HOSTILE + [

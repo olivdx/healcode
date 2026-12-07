@@ -732,7 +732,7 @@ class _JobRun:
                 project.repo_full_name,
                 head=self.branch,
                 base=project.base_branch,
-                title=f"Emend: {sanitize_inline_text(title, max_len=80)}",
+                title=f"Emend: {sanitize_plain_text(title, max_len=80)}",
                 body=_render_body(self.job_id, proposal, attempts, title[:200], impact_note),
                 labels=list(PR_LABELS),
             )

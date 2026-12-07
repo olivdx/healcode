@@ -14,12 +14,19 @@ _DANGEROUS_BLOCK = re.compile(
 _UNCLOSED_BLOCK = re.compile(r"<\s*(script|style|iframe|object|embed|form)\b[^>]*>.*\Z",
                              re.IGNORECASE | re.DOTALL)
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-_HTML_TAG = re.compile(r"<[^>]*>")
 _URL = re.compile(
-    r"(?i)(?<!\w)(?:[a-z][a-z0-9+.-]*://|www\.|javascript:|data:|mailto:)\S+"
-    r"|(?i:(?<![\w@])(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:/\S*)?)"
+    r"(?i:(?<!\w)(?:[a-z][a-z0-9+.-]*://|www\.|javascript:|data:|mailto:)\S+)"
+    r"|(?<![\w@])(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:/\S*)?"
 )
 _MARKDOWN_CONTROL = re.compile(r"([\\`*_{}\[\]()#+!|>~])")
+_ENTITY_START = re.compile(r"&(?=(?:#(?:[0-9]+|[xX][0-9a-fA-F]+)|[A-Za-z][A-Za-z0-9]+);)")
+_MARKUP_START = re.compile(r"<(?=[A-Za-z/!?])")
+
+
+def _escape_markup(value: str, *, note_style: bool = False) -> str:
+    """Preserve readable angle-bracket text without starting Markdown HTML."""
+    value = _ENTITY_START.sub("&amp;", value)
+    return _MARKUP_START.sub(r"\<" if note_style else "&lt;", value)
 
 
 def _drop_markdown_links(value: str) -> str:
@@ -112,13 +119,12 @@ def sanitize_note_text(value: str) -> str:
     value = _HTML_COMMENT.sub(" ", value)
     value = _DANGEROUS_BLOCK.sub(" ", value)
     value = _UNCLOSED_BLOCK.sub(" ", value)
-    value = _HTML_TAG.sub(" ", value)
     value = _drop_markdown_links(value)
     value = _URL.sub(" ", value)
     value = " ".join(value.split())
     value = re.sub(r"(?<!\w)@(?=[\w-])", "@\u200b", value)
     value = re.sub(r"#(?=\d+\b)", "#\u200b", value)
-    return _MARKDOWN_CONTROL.sub(r"\\\1", value)
+    return _escape_markup(_MARKDOWN_CONTROL.sub(r"\\\1", value), note_style=True)
 
 
 _INVISIBLE = dict.fromkeys(
@@ -156,6 +162,7 @@ def _clip(value: str, max_len: int) -> str:
     clipped = value[:max_len - 1].rstrip()
     while clipped.endswith(("\\", "\u200b")):
         clipped = clipped[:-1]
+    clipped = re.sub(r"&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]*|#[xX][0-9a-fA-F]*)?$", "", clipped)
     return clipped + "…"
 
 
@@ -177,7 +184,6 @@ def sanitize_inline_text(value: str, *, max_len: int) -> str:
     value = _HTML_COMMENT.sub(" ", value)
     value = _DANGEROUS_BLOCK.sub(" ", value)
     value = _UNCLOSED_BLOCK.sub(" ", value)
-    value = _HTML_TAG.sub(" ", value)
     value = _PARTIAL_DANGEROUS_TAG.sub(" ", value)
     value = _drop_markdown_links_fast(value)
     value = _ENCODED_URL.sub(" ", value)
@@ -197,4 +203,4 @@ def sanitize_inline_text(value: str, *, max_len: int) -> str:
         else:
             value = "\\" + value
     value = value.rstrip("\\\u200b")
-    return _clip(value or "(empty)", max_len)
+    return _clip(_escape_markup(value) or "(empty)", max_len)

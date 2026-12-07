@@ -246,6 +246,19 @@ async def test_hostile_title_cannot_inject_real_git_commit_trailers(
     assert "\u202e" not in message and "\u200b" not in message
 
 
+async def test_plain_pr_title_preserves_angle_bracket_error_text(
+    session_factory, make_deps
+):
+    job_id, group = await _seed(session_factory)
+    title = "KeyError raised in <lambda> called from <module>"
+    async with session_factory() as session:
+        await session.execute(update(ErrorGroup).where(ErrorGroup.id == group.id).values(title=title))
+        await session.commit()
+    deps = make_deps([GOOD_FIX])
+    assert await run_fix_job(job_id, deps) == JobState.PR_OPENED
+    assert deps.provider.prs[0]["title"] == f"Emend: {title}"
+
+
 async def test_impact_off_keeps_exact_pr_body_and_one_llm_call(
     session_factory, make_deps, monkeypatch, caplog
 ):
