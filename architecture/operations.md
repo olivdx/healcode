@@ -68,6 +68,8 @@ At startup the worker logs one `worker config` INFO line with effective context 
 4. Log in at `/app/login`, create a project at `/app/projects/new`, copy the ingest URL and key.
 5. Send an error to the ingest URL; follow the job at `/app/jobs/{id}`.
 
+For C++ repositories, install the updated dependencies with `poetry install` or rebuild the Docker image with `docker compose up --build`. The `tree-sitter-cpp` grammar is included; a compiler is not required. Send stack frames with repository-relative C++ source paths and line numbers, or configure project path mappings for paths reported by your runtime. Set `CONTEXT_MODE=function` and recreate the worker for enclosing-function context. The default `window` mode also supports C++ fixes. C++ syntax checks do not compile the project or validate macro expansion.
+
 Useful commands: `make test` (pytest), `docker compose logs -f worker`, `docker compose up -d --force-recreate worker` after changing `.env`.
 
 ## Testing

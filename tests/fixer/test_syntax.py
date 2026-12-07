@@ -40,6 +40,17 @@ def test_tsx_valid(tmp_path):
     assert check_syntax(_f(tmp_path, "a.tsx", "const a = (p: {n: number}) => <div>{p.n}</div>;\n")) is None
 
 
+def test_cpp_valid_sources_and_headers(tmp_path):
+    for name in ("a.cpp", "a.cc", "a.cxx", "a.hpp", "a.hh", "a.hxx", "a.h"):
+        assert check_syntax(_f(tmp_path, name, "int add(int a, int b) { return a + b; }\n")) is None
+
+
+def test_cpp_invalid_reports_line(tmp_path):
+    p = _f(tmp_path, "a.cpp", "int add() {\n  return ; +\n}\n")
+    msg = check_syntax(p)
+    assert msg is not None and msg.startswith(f"{p}:2:")
+
+
 def test_unknown_extension_none(tmp_path):
     assert check_syntax(_f(tmp_path, "a.txt", "def f(:\n")) is None
 

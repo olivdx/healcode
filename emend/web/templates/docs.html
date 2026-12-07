@@ -11,6 +11,7 @@
   <a href="#steps">Steps</a>
   <a href="#python">Python</a>
   <a href="#node">Node.js</a>
+  <a href="#cpp">C++</a>
   <a href="#http">Other languages (HTTP)</a>
   <a href="#paths">File paths</a>
   <a href="#responses">Responses</a>
@@ -192,8 +193,66 @@ app.use((err, req, res, next) => {
 });{% endraw %}</pre>
 </section>
 
+<section id="cpp" class="doc">
+  <h2>4. C++</h2>
+  <p>Install <code>libcurl</code> and <code>nlohmann/json</code> in the monitored C++ application. For a project using vcpkg and CMake:</p>
+<pre>vcpkg install curl nlohmann-json</pre>
+<pre>{% raw %}find_package(CURL REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE CURL::libcurl nlohmann_json::nlohmann_json){% endraw %}</pre>
+  <p>Set <code>EMEND_INGEST_URL</code> and <code>EMEND_INGEST_KEY</code> as shown in step 1. Initialize libcurl once at process startup with <code>curl_global_init(CURL_GLOBAL_DEFAULT)</code> and call <code>curl_global_cleanup()</code> at shutdown. Report an error at the location where it occurs:</p>
+<pre>{% raw %}#include &lt;curl/curl.h&gt;
+#include &lt;nlohmann/json.hpp&gt;
+#include &lt;cstdlib&gt;
+#include &lt;stdexcept&gt;
+#include &lt;string&gt;
+
+void report_error(const char* type, const char* message,
+                  const char* file, int line, const char* function) noexcept {
+    try {
+        const char* url = std::getenv("EMEND_INGEST_URL");
+        const char* key = std::getenv("EMEND_INGEST_KEY");
+        if (!url || !key) return;
+
+        const std::string body = nlohmann::json{
+            {"exception", {{"type", type}, {"value", message}}},
+            {"stacktrace", {{{"filename", file}, {"lineno", line},
+                              {"function", function}, {"in_app", true}}}}
+        }.dump();
+        const std::string authorization = std::string("Authorization: Bearer ") + key;
+        CURL* curl = curl_easy_init();
+        if (!curl) return;
+        curl_slist* headers = curl_slist_append(nullptr, "Content-Type: application/json");
+        if (!headers) { curl_easy_cleanup(curl); return; }
+        curl_slist* with_auth = curl_slist_append(headers, authorization.c_str());
+        if (!with_auth) { curl_slist_free_all(headers); curl_easy_cleanup(curl); return; }
+        headers = with_auth;
+
+        curl_easy_setopt(curl, CURLOPT_URL, url);
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast&lt;long&gt;(body.size()));
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 1000L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 5000L);
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_perform(curl);
+        curl_slist_free_all(headers);
+        curl_easy_cleanup(curl);
+    } catch (...) {
+        // Error reporting must not break the application.
+    }
+}
+
+void handle_invalid_state() {
+    // Call at the failure site, before throwing or returning an error.
+    report_error("std::runtime_error", "invalid state", __FILE__, __LINE__, __func__);
+    throw std::runtime_error("invalid state");
+}{% endraw %}</pre>
+  <p><code>__FILE__</code> may contain an absolute build path. Add a project path mapping under <em>Settings &gt; Path mappings</em> so it resolves to the file in the repository. This example sends synchronously with a five-second timeout; use your own queue if the failure path cannot wait. Emend checks C++ syntax with tree-sitter and opens a draft PR. It does not preprocess, compile, run, or test the project. The Emend worker needs the updated <code>tree-sitter-cpp</code> dependency; rebuild it with <code>docker compose up --build</code> or run <code>poetry install</code> for a local worker.</p>
+</section>
+
 <section id="http" class="doc">
-  <h2>4. Other languages (HTTP)</h2>
+  <h2>5. Other languages (HTTP)</h2>
   <p>Any language works: send one <code>POST</code> per error.</p>
   <dl>
     <dt>URL</dt><dd><code>{{ base_url }}/ingest/generic/&lt;project-id&gt;</code></dd>
@@ -221,7 +280,7 @@ app.use((err, req, res, next) => {
 </section>
 
 <section id="paths" class="doc">
-  <h2>5. File paths</h2>
+  <h2>6. File paths</h2>
   <p>Emend opens <code>filename</code> inside the repository, so it must be a path <strong>relative to the repository root</strong>. Runtimes usually report absolute paths (<code>/app/billing/service.py</code> in a container). Instead of changing the reporter, add a <strong>path mapping</strong>: open the project, and in <em>Settings &gt; Path mappings</em> write one mapping per line as <code>from =&gt; to</code>.</p>
 <pre>/app/ =&gt; /</pre>
   <p>With that mapping, <code>/app/billing/service.py</code> becomes <code>billing/service.py</code> (a leading slash is always dropped). If the code lives in a subfolder of the repository, map to that folder instead:</p>
@@ -230,7 +289,7 @@ app.use((err, req, res, next) => {
 </section>
 
 <section id="responses" class="doc">
-  <h2>6. Responses</h2>
+  <h2>7. Responses</h2>
   <table>
     <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
     <tbody>

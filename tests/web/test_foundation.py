@@ -258,6 +258,8 @@ async def test_docs_page_shows_ingest_urls_to_any_user(ctx):
         assert r.status_code == 200
         assert f"/ingest/generic/{ctx.pid}" in r.text
         assert "report_exception" in r.text and "reportError" in r.text
+        assert 'href="#cpp"' in r.text and "tree-sitter-cpp" in r.text
+        assert "vcpkg install curl nlohmann-json" in r.text
         assert 'href="/app/docs"' in r.text
 
 

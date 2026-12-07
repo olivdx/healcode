@@ -1,11 +1,14 @@
 import ast
 from pathlib import Path
 
+import tree_sitter_cpp
 import tree_sitter_javascript
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
 _JS_EXTS = {".js", ".jsx", ".mjs", ".cjs"}
+_CPP_EXTS = {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".h"}
+_SUPPORTED_EXTS = {".py", ".ts", ".tsx"} | _JS_EXTS | _CPP_EXTS
 
 
 def _first_error_line(node: Node) -> int:
@@ -29,7 +32,7 @@ def _ts_check(lang_ptr, source: bytes, path: Path) -> str | None:
 
 def check_syntax(path: Path) -> str | None:
     suffix = path.suffix.lower()
-    if suffix != ".py" and suffix not in _JS_EXTS and suffix not in (".ts", ".tsx"):
+    if suffix not in _SUPPORTED_EXTS:
         return None
     try:
         source = path.read_bytes()
@@ -52,6 +55,8 @@ def check_syntax(path: Path) -> str | None:
             return _ts_check(tree_sitter_javascript.language(), source, path)
         if suffix == ".ts":
             return _ts_check(tree_sitter_typescript.language_typescript(), source, path)
-        return _ts_check(tree_sitter_typescript.language_tsx(), source, path)
+        if suffix == ".tsx":
+            return _ts_check(tree_sitter_typescript.language_tsx(), source, path)
+        return _ts_check(tree_sitter_cpp.language(), source, path)
     except (MemoryError, RecursionError):
         return f"{path}:1: file too complex to parse"

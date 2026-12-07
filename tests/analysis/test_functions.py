@@ -83,6 +83,25 @@ def test_missing_tree_sitter_grammars_leave_python_available(monkeypatch):
     assert locator.analyze_function_at_line("function f() {}", "a.js", 1) is None
 
 
+@pytest.mark.parametrize("path,source,line,name,start,end", [
+    ("src/math.cpp", "int add(int a, int b) {\n  return a + b;\n}\n", 2, "add", 1, 3),
+    ("src/worker.cc", "int Worker::run(int x) { return x + 1; }\n", 1, "run", 1, 1),
+    ("include/worker.hpp", "class Worker {\npublic:\n  int run() { return 1; }\n};\n", 3, "run", 3, 3),
+])
+def test_cpp_named_function_context(locator, path, source, line, name, start, end):
+    assert locator.analyze_function_at_line(source, path, line) == FunctionSpan(
+        name, start, end, "cpp"
+    )
+
+
+def test_cpp_invalid_source_falls_back_to_window(locator, tmp_path):
+    source = "int add() {\n  return ; +\n}\n"
+    (tmp_path / "bad.cpp").write_text(source, encoding="utf-8")
+    result = build_context_ex(tmp_path, [Frame(filename="bad.cpp", lineno=2)], locator)
+    assert result.pieces[0].kind == "window"
+    assert result.text.startswith("### bad.cpp (lines 1-3)")
+
+
 def test_shared_locator_concurrent(locator):
     samples = [
         ("def f():\n    return 1", "a.py", 2),

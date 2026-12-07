@@ -56,7 +56,7 @@ flowchart TB
 | Git | `git` CLI via subprocess (no GitPython) |
 | GitHub | GitHub App (REST via httpx) |
 | LLM | LangChain `init_chat_model` with `provider:model` strings |
-| Static parsing | Python `ast` and tree-sitter for JavaScript, TypeScript and TSX: syntax checks, function location and definition extraction |
+| Static parsing | Python `ast` and tree-sitter for JavaScript, TypeScript, TSX and C++: syntax checks and function location; definition extraction covers Python, JavaScript, TypeScript and TSX |
 | Call-site search | `git grep` on tracked files, followed by guarded reads of selected lines |
 | Secrets at rest | Fernet (`cryptography`) |
 

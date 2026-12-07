@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 _JS_EXTS = frozenset({".js", ".jsx", ".mjs", ".cjs"})
 _TS_EXTS = frozenset({".ts", ".mts", ".cts"})
+_CPP_EXTS = frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".h"})
 _FUNCTION_NODES = frozenset({
     "function_declaration", "generator_function_declaration",
     "function_expression", "generator_function", "arrow_function",
@@ -119,6 +120,41 @@ def _ts_span(source: str, line: int, language, kind: str) -> FunctionSpan | None
     return best[1] if best else None
 
 
+def _cpp_name(node, source: bytes) -> str | None:
+    """Follow a C++ declarator to the function's unqualified name."""
+    if node is None:
+        return None
+    if node.type in {"identifier", "field_identifier", "type_identifier",
+                     "destructor_name", "operator_name"}:
+        return _node_text(node, source)
+    child = node.child_by_field_name("declarator") or node.child_by_field_name("name")
+    if child is None and node.type == "qualified_identifier":
+        named = node.named_children
+        child = named[-1] if named else None
+    return _cpp_name(child, source) if child is not None else None
+
+
+def _cpp_span(source: str, line: int, language) -> FunctionSpan | None:
+    from tree_sitter import Parser
+
+    data = source.encode("utf-8")
+    root = Parser(language).parse(data).root_node
+    if root.has_error:
+        return None
+    best: tuple[int, FunctionSpan] | None = None
+    stack = [(root, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if node.type == "function_definition":
+            name = _cpp_name(node.child_by_field_name("declarator"), data)
+            start = node.start_point[0] + 1
+            end = _node_end(node)
+            if name and start <= line <= end and (best is None or depth > best[0]):
+                best = depth, FunctionSpan(name, start, end, "cpp")
+        stack.extend((child, depth + 1) for child in node.children if child.is_named)
+    return best[1] if best else None
+
+
 class FunctionLocator:
     """Immutable grammar references; each analysis allocates its own parser."""
 
@@ -129,7 +165,7 @@ class FunctionLocator:
 
     @property
     def supported_languages(self) -> tuple[str, ...]:
-        return ("python", *(name for name in ("javascript", "typescript", "tsx") if name in self._languages))
+        return ("python", *(name for name in ("javascript", "typescript", "tsx", "cpp") if name in self._languages))
 
     def analyze_function_at_line(
         self, file_content: str, file_path: str, target_line: int
@@ -143,6 +179,8 @@ class FunctionLocator:
                 return None
             if suffix in {".py", ".pyi"}:
                 return _python_span(file_content, target_line)
+            if suffix in _CPP_EXTS and "cpp" in self._languages:
+                return _cpp_span(file_content, target_line, self._languages["cpp"])
             kind = ("javascript" if suffix in _JS_EXTS else
                     "typescript" if suffix in _TS_EXTS else
                     "tsx" if suffix == ".tsx" else None)
@@ -158,6 +196,7 @@ def load_languages() -> dict[str, object]:
         ("javascript", "tree_sitter_javascript", "language"),
         ("typescript", "tree_sitter_typescript", "language_typescript"),
         ("tsx", "tree_sitter_typescript", "language_tsx"),
+        ("cpp", "tree_sitter_cpp", "language"),
     )
     result: dict[str, object] = {}
     for kind, module_name, attr in loaders:

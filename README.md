@@ -12,6 +12,7 @@ Emend receives runtime errors through a JSON endpoint (Sentry integration comes 
 - **AI-generated fixes**: the LLM returns size-limited search/replace changes; sensitive paths are blocked.
 - **Context for fixes**: line windows by default, or the enclosing function when enabled; optional call sites, dependency definitions and enclosing-class outlines add bounded reference context.
 - **Static checks**: syntax checks only; code is never executed.
+- **C++ fixes**: `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` and `.h` files receive static syntax checks. Function context is available with `CONTEXT_MODE=function`.
 - **Git/PR**: pushes a `emend/...` branch and opens a draft PR labeled `emend:unverified` through the GitHub App.
 - **Impact note**: an optional, model-generated impact and risk note is added to the draft PR; it is not verified by running code.
 - **Sign-in and roles**: GitHub OAuth restricted to an org, with admin and member roles.
@@ -45,6 +46,19 @@ Emend v2 receives runtime errors over HTTP, builds bounded code context, asks an
           "stacktrace":[{"filename":"app.py","lineno":2,"function":"total"}]}'
    ```
    It returns `202` with a `job_id`; open `/app/jobs/<job_id>` until the state is `PR_OPENED` (a draft PR labeled `emend:unverified`).
+
+### Fixing C++ repositories
+
+The normal installation includes the `tree-sitter-cpp` grammar. Run `poetry install` for a local worker or rebuild the worker image with `docker compose up --build` after updating Emend. No C++ compiler or build system is required. Create a project for the C++ repository as above and send an error with an in-repository filename and line number, for example:
+
+```bash
+curl -X POST "$INGEST_URL" \
+  -H "Authorization: Bearer $INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"exception":{"type":"std::runtime_error","value":"invalid state"},
+       "stacktrace":[{"filename":"src/worker.cpp","lineno":42,"function":"run"}]}'
+```
+
+The filename must resolve inside the selected repository; configure project path mappings if the error reporter uses absolute or build-container paths. The worker uses a line window by default. Set `CONTEXT_MODE=function` in `.env` and recreate the worker to include the enclosing C++ function when it can be parsed. C++ dependency and class reference layers are not supported. Tree-sitter checks source syntax without preprocessing or compiling; macros and conditional compilation can affect parsing, and a passing check does not establish that the patch builds or works. Every fix remains a draft PR for review.
 
 GitHub App permissions (set by the manifest): Contents, Pull requests, Issues *Read & write*; Metadata *Read*; Members *Read*. An **App created before the `members: read` permission existed** needs it added (GitHub > Settings > Developer settings > GitHub Apps > Permissions & events > Organization permissions > Members: Read-only), after which an org owner must accept the permission update request on the App's installation page.
 
